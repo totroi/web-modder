@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   SimulatedTransport,
+  requestGoogleAccessToken,
+  uploadBundleToDrive,
   type CapabilityEnvironment,
   type CapturedBundle,
   type DeviceTransport,
@@ -15,12 +17,18 @@ import { DeployPanel } from './components/DeployPanel';
 import { DeviceConnector, type ConnectionMode } from './components/DeviceConnector';
 import { ExportPanel } from './components/ExportPanel';
 import { OperationConsole } from './components/OperationConsole';
+import { DebugReportPanel } from './components/guided/DebugReportPanel';
 import { GuidedCaptureStep } from './components/guided/GuidedCaptureStep';
 import { GuidedConnectStep } from './components/guided/GuidedConnectStep';
 import { GuidedDeployStep } from './components/guided/GuidedDeployStep';
 import { GuidedExportStep } from './components/guided/GuidedExportStep';
 import { GuidedInspectModStep } from './components/guided/GuidedInspectModStep';
 import { GuidedStepper } from './components/guided/GuidedStepper';
+import {
+  buildDiagnosticReport,
+  createDiagnosticErrorEvent,
+  type DiagnosticErrorEvent
+} from './guided/diagnostics';
 import { formatFriendlyDeviceTitle } from './guided/plainLanguage';
 import type { GuidedStepId, PreparedModState, ViewMode } from './guided/types';
 import {
@@ -38,6 +46,8 @@ export interface AppProps {
   simulatedTransportOptions?: SimulatedTransportOptions;
   autoProbeBridge?: boolean;
   defaultGoogleClientId?: string;
+  requestGoogleAccessTokenImpl?: typeof requestGoogleAccessToken;
+  uploadBundleToDriveImpl?: typeof uploadBundleToDrive;
 }
 
 export const App: React.FC<AppProps> = ({
@@ -46,7 +56,9 @@ export const App: React.FC<AppProps> = ({
   capabilityEnvironment,
   simulatedTransportOptions,
   autoProbeBridge,
-  defaultGoogleClientId
+  defaultGoogleClientId,
+  requestGoogleAccessTokenImpl,
+  uploadBundleToDriveImpl
 }) => {
   const initialQuery = useMemo(() => parseGuidedQueryParams(), []);
 
@@ -81,6 +93,9 @@ export const App: React.FC<AppProps> = ({
   const [exportCompleted, setExportCompleted] = useState<boolean>(false);
 
   const [logs, setLogs] = useState<TransportLogEntry[]>([]);
+  const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDevice[]>([]);
+  const [diagnosticErrors, setDiagnosticErrors] = useState<DiagnosticErrorEvent[]>([]);
+  const [debugReportOpen, setDebugReportOpen] = useState<boolean>(false);
   const [consoleOpen, setConsoleOpen] = useState<boolean>(true);
 
   const lastConnectedDeviceIdRef = useRef<string | null>(null);
@@ -130,6 +145,47 @@ export const App: React.FC<AppProps> = ({
     },
     []
   );
+
+  const recordDiagnosticError = useCallback((event: DiagnosticErrorEvent) => {
+    setDiagnosticErrors((prev) => [...prev.slice(-99), event]);
+  }, []);
+
+  const handleDevicesDiscovered = useCallback((list: DiscoveredDevice[]) => {
+    setDiscoveredDevices((prev) => {
+      const byId = new Map<string, DiscoveredDevice>();
+      for (const item of prev) {
+        byId.set(item.id, item);
+      }
+      for (const item of list) {
+        byId.set(item.id, item);
+      }
+      return Array.from(byId.values());
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onWindowError = (ev: ErrorEvent) => {
+      recordDiagnosticError(
+        createDiagnosticErrorEvent(ev.error ?? new Error(ev.message || 'Window error'), {
+          stage: 'runtime'
+        })
+      );
+    };
+    const onUnhandledRejection = (ev: PromiseRejectionEvent) => {
+      recordDiagnosticError(
+        createDiagnosticErrorEvent(ev.reason, {
+          stage: 'unhandled-rejection'
+        })
+      );
+    };
+    window.addEventListener('error', onWindowError);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', onWindowError);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    };
+  }, [recordDiagnosticError]);
 
   const handleDeviceConnected = useCallback(
     (transport: DeviceTransport, device: DiscoveredDevice) => {
@@ -183,6 +239,46 @@ export const App: React.FC<AppProps> = ({
     }
     return merged.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   }, [logs, activeTransport]);
+
+  const diagnosticReport = useMemo(
+    () =>
+      buildDiagnosticReport({
+        appContext: {
+          origin:
+            typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '',
+          viewMode,
+          guidedStep,
+          connectionMode: mode,
+          bridgeUrl,
+          bridgeStatus,
+          bridgeVersion: autoDetect.probeState.bridgeVersion,
+          bridgeAvailableTools: autoDetect.probeState.bridgeAvailableTools
+        },
+        environment: autoDetect.capabilities,
+        discoveredDevices,
+        connectedDevice,
+        constraints,
+        capturedBundle,
+        errorEvents: diagnosticErrors,
+        logs: combinedLogs
+      }),
+    [
+      autoDetect.capabilities,
+      autoDetect.probeState.bridgeAvailableTools,
+      autoDetect.probeState.bridgeVersion,
+      bridgeStatus,
+      bridgeUrl,
+      capturedBundle,
+      combinedLogs,
+      connectedDevice,
+      constraints,
+      diagnosticErrors,
+      discoveredDevices,
+      guidedStep,
+      mode,
+      viewMode
+    ]
+  );
 
   const hasMatchingBundle = Boolean(
     capturedBundle &&
@@ -304,6 +400,17 @@ export const App: React.FC<AppProps> = ({
               </span>
             )}
 
+            <button
+              type="button"
+              className="btn btn--soft btn--sm"
+              onClick={() => setDebugReportOpen((open) => !open)}
+              data-testid="header-debug-report-btn"
+            >
+              {diagnosticErrors.length > 0
+                ? `Save Debug Info (${diagnosticErrors.length})`
+                : 'Save Debug Info'}
+            </button>
+
             {viewToggleControl}
           </div>
         </header>
@@ -317,6 +424,16 @@ export const App: React.FC<AppProps> = ({
         />
 
         <main style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <DebugReportPanel
+            open={debugReportOpen}
+            onClose={() => setDebugReportOpen(false)}
+            report={diagnosticReport}
+            defaultGoogleClientId={defaultGoogleClientId}
+            onLog={appendLog}
+            requestAccessTokenImpl={requestGoogleAccessTokenImpl}
+            uploadBundleImpl={uploadBundleToDriveImpl}
+          />
+
           {guidedStep === 'connect' && (
             <GuidedConnectStep
               mode={mode}
@@ -334,6 +451,9 @@ export const App: React.FC<AppProps> = ({
               onDeviceDisconnected={handleDeviceDisconnected}
               onProceedToCapture={() => setGuidedStep('capture')}
               onOpenAdvancedView={() => setViewMode('advanced')}
+              onDevicesDiscovered={handleDevicesDiscovered}
+              onRecordError={recordDiagnosticError}
+              onOpenDebugReport={() => setDebugReportOpen(true)}
               onLog={appendLog}
               autoScanSimulated={initialQuery.demo || mode === 'simulated'}
               createSimulatedTransport={createSimulatedTransport}
@@ -360,6 +480,8 @@ export const App: React.FC<AppProps> = ({
                 setMode('simulated');
                 setGuidedStep('connect');
               }}
+              onRecordError={recordDiagnosticError}
+              onOpenDebugReport={() => setDebugReportOpen(true)}
               onLog={appendLog}
             />
           )}
@@ -376,6 +498,8 @@ export const App: React.FC<AppProps> = ({
                 setModCompleted(true);
                 setGuidedStep('export');
               }}
+              onRecordError={recordDiagnosticError}
+              onOpenDebugReport={() => setDebugReportOpen(true)}
               onLog={appendLog}
             />
           )}
@@ -405,6 +529,8 @@ export const App: React.FC<AppProps> = ({
               onBackToConnect={() => setGuidedStep('connect')}
               onBackToCapture={() => setGuidedStep('capture')}
               onBackToMod={() => setGuidedStep('mod')}
+              onRecordError={recordDiagnosticError}
+              onOpenDebugReport={() => setDebugReportOpen(true)}
               onLog={appendLog}
             />
           )}
@@ -443,9 +569,29 @@ export const App: React.FC<AppProps> = ({
               Backup: {capturedBundle.manifest.artifacts.length} partition(s)
             </span>
           )}
+          <button
+            type="button"
+            className="btn btn--soft btn--sm"
+            onClick={() => setDebugReportOpen((open) => !open)}
+            data-testid="header-debug-report-btn"
+          >
+            {diagnosticErrors.length > 0
+              ? `Save Debug Info (${diagnosticErrors.length})`
+              : 'Save Debug Info'}
+          </button>
           {viewToggleControl}
         </div>
       </header>
+
+      <DebugReportPanel
+        open={debugReportOpen}
+        onClose={() => setDebugReportOpen(false)}
+        report={diagnosticReport}
+        defaultGoogleClientId={defaultGoogleClientId}
+        onLog={appendLog}
+        requestAccessTokenImpl={requestGoogleAccessTokenImpl}
+        uploadBundleImpl={uploadBundleToDriveImpl}
+      />
 
       <nav className="stage-nav" role="tablist" aria-label="WebModder Workbench Stages">
         <button

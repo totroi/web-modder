@@ -1050,6 +1050,84 @@ test.describe('WebModder Zero-Knowledge Guided Mode Suite', () => {
 
     tracker.assertClean();
   });
+
+  test('diagnostic error capture works from fallback card and header debug button (offline JSON download + mobile check)', async ({
+    context
+  }) => {
+    const { page, tracker } = await openTrackedPage(context, '/');
+
+    // Simulate WebUSB returning a real USB device whose claimInterface triggers Windows driver lock
+    await page.addInitScript(() => {
+      const mockDev = {
+        vendorId: 0x1f3a,
+        productId: 0x1007,
+        manufacturerName: 'Allwinner',
+        productName: 'Zafira 1-DIN Unit',
+        serialNumber: 'AW-001',
+        opened: false,
+        configuration: {
+          configurationValue: 1,
+          interfaces: [
+            {
+              interfaceNumber: 0,
+              alternate: {
+                alternateSetting: 0,
+                interfaceClass: 0xff,
+                interfaceSubclass: 0x42,
+                interfaceProtocol: 0x03,
+                endpoints: []
+              },
+              alternates: []
+            }
+          ]
+        },
+        configurations: [],
+        open: async () => {},
+        close: async () => {},
+        selectConfiguration: async () => {},
+        claimInterface: async () => {
+          throw new DOMException('Unable to claim interface on Zafira unit', 'SecurityError');
+        },
+        transferIn: async () => ({ status: 'ok' }),
+        transferOut: async () => ({ status: 'ok' }),
+        controlTransferIn: async () => ({ status: 'ok' }),
+        controlTransferOut: async () => ({ status: 'ok' })
+      };
+      Object.defineProperty(navigator, 'usb', {
+        configurable: true,
+        value: {
+          getDevices: async () => [mockDev],
+          requestDevice: async () => mockDev
+        }
+      });
+    });
+
+    await page.goto('/?demo=0');
+    await page.getByTestId('guided-connect-primary-btn').click();
+    await expect(page.getByTestId('fallback-card-windows-driver-locked')).toBeVisible();
+    await expect(page.getByTestId('header-debug-report-btn')).toContainText('Save Debug Info (1)');
+
+    // Open debug report panel directly from fallback card button
+    await page.getByTestId('fallback-action-save-debug-report').click();
+    await expect(page.getByTestId('debug-report-panel')).toBeVisible();
+    await page.getByTestId('debug-report-note-input').fill('Car test note');
+
+    const [dbgDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('debug-report-download-btn').click()
+    ]);
+    expect(dbgDownload.suggestedFilename()).toMatch(/^webmodder-debug-.*\.json$/);
+    const dbgPath = await dbgDownload.path();
+    const dbgJson = JSON.parse(await readFile(dbgPath!, 'utf8')) as {
+      userNote?: string;
+      errorEvents: Array<{ scenarioId?: string; rawMessage: string }>;
+    };
+    expect(dbgJson.userNote).toBe('Car test note');
+    expect(dbgJson.errorEvents[0]?.scenarioId).toBe('windows-driver-locked');
+    expect(dbgJson.errorEvents[0]?.rawMessage).toContain('Zafira unit');
+
+    tracker.assertClean();
+  });
 });
 
 function px5ZipBuffer(bytes: Uint8Array): Uint8Array {

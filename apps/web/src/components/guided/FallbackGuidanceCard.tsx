@@ -4,6 +4,7 @@ import type { FallbackAction, FallbackSeverity, TailoredInstructionCard } from '
 export interface FallbackGuidanceCardProps {
   card: TailoredInstructionCard;
   onAction: (action: FallbackAction) => void;
+  onSaveDebugReport?: () => void;
   busy?: boolean;
   className?: string;
 }
@@ -88,6 +89,7 @@ function SeverityIcon({ severity }: { severity: FallbackSeverity }) {
 export const FallbackGuidanceCard: React.FC<FallbackGuidanceCardProps> = ({
   card,
   onAction,
+  onSaveDebugReport,
   busy = false,
   className = ''
 }) => {
@@ -175,7 +177,7 @@ export const FallbackGuidanceCard: React.FC<FallbackGuidanceCardProps> = ({
         </p>
       )}
 
-      {card.actions.length > 0 && (
+      {(card.actions.length > 0 || onSaveDebugReport) && (
         <div className="guided-action-stack">
           {card.actions.map((action) => {
             const isCopied = copiedActionId === action.id;
@@ -192,6 +194,17 @@ export const FallbackGuidanceCard: React.FC<FallbackGuidanceCardProps> = ({
               </button>
             );
           })}
+          {onSaveDebugReport && (
+            <button
+              type="button"
+              disabled={busy}
+              className="btn btn--soft"
+              onClick={onSaveDebugReport}
+              data-testid="fallback-action-save-debug-report"
+            >
+              Save Error Report to Drive
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -10,6 +10,10 @@ import {
 } from '@web-modder/core';
 import { resolveFallbackGuidance } from '../../guided/fallbackMatrix';
 import {
+  createDiagnosticErrorEvent,
+  type DiagnosticErrorEvent
+} from '../../guided/diagnostics';
+import {
   formatFriendlyDeviceTitle,
   formatFriendlyPartitionName
 } from '../../guided/plainLanguage';
@@ -34,6 +38,8 @@ export interface GuidedCaptureStepProps {
   onProceedToExport?: () => void;
   onSwitchToBridge?: () => void;
   onSwitchToPracticeMode?: () => void;
+  onRecordError?: (event: DiagnosticErrorEvent) => void;
+  onOpenDebugReport?: () => void;
   onLog: (level: 'info' | 'warn' | 'error', stage: string, message: string) => void;
 }
 
@@ -50,6 +56,8 @@ export const GuidedCaptureStep: React.FC<GuidedCaptureStepProps> = ({
   onProceedToExport,
   onSwitchToBridge,
   onSwitchToPracticeMode,
+  onRecordError,
+  onOpenDebugReport,
   onLog
 }) => {
   const [busy, setBusy] = useState(false);
@@ -91,6 +99,14 @@ export const GuidedCaptureStep: React.FC<GuidedCaptureStepProps> = ({
       });
       setFallbackScenario(classified.scenarioId);
       setFallbackDetail(err instanceof Error ? err.message : String(err));
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'identify',
+          scenarioId: classified.scenarioId,
+          transportKind: transport.kind,
+          deviceId: connectedDevice.id
+        })
+      );
       onLog('error', 'identify', classified.plainSummary);
     } finally {
       setLoadingSpecs(false);
@@ -195,6 +211,14 @@ export const GuidedCaptureStep: React.FC<GuidedCaptureStepProps> = ({
       });
       setFallbackScenario(classified.scenarioId);
       setFallbackDetail(err instanceof Error ? err.message : String(err));
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'read',
+          scenarioId: classified.scenarioId,
+          transportKind: transport.kind,
+          deviceId: connectedDevice.id
+        })
+      );
       onLog('error', 'capture', classified.plainSummary);
     } finally {
       abortRef.current = null;
@@ -299,6 +323,7 @@ export const GuidedCaptureStep: React.FC<GuidedCaptureStepProps> = ({
         <FallbackGuidanceCard
           card={activeFallbackCard}
           onAction={handleFallbackAction}
+          onSaveDebugReport={onOpenDebugReport}
           busy={busy || loadingSpecs}
         />
       )}

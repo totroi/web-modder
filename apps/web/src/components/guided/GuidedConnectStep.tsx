@@ -10,6 +10,10 @@ import {
   type DiscoveredDevice
 } from '@web-modder/core';
 import { resolveFallbackGuidance } from '../../guided/fallbackMatrix';
+import {
+  createDiagnosticErrorEvent,
+  type DiagnosticErrorEvent
+} from '../../guided/diagnostics';
 import { buildHelperLauncherScript } from '../../guided/helperLauncher';
 import {
   formatFriendlyDeviceDescription,
@@ -43,6 +47,9 @@ export interface GuidedConnectStepProps {
   onDeviceDisconnected: () => void;
   onProceedToCapture: () => void;
   onOpenAdvancedView?: () => void;
+  onDevicesDiscovered?: (devices: DiscoveredDevice[]) => void;
+  onRecordError?: (event: DiagnosticErrorEvent) => void;
+  onOpenDebugReport?: () => void;
   onLog: (level: 'info' | 'warn' | 'error', stage: string, message: string) => void;
   autoScanSimulated?: boolean;
   createSimulatedTransport?: () => SimulatedTransport;
@@ -73,6 +80,9 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
   onDeviceDisconnected,
   onProceedToCapture,
   onOpenAdvancedView,
+  onDevicesDiscovered,
+  onRecordError,
+  onOpenDebugReport,
   onLog,
   autoScanSimulated = false,
   createSimulatedTransport,
@@ -171,6 +181,14 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
           chipsetName: device.chipset.socFamily,
           errorDetail: device.chipset.notes
         });
+        onRecordError?.(
+          createDiagnosticErrorEvent(new Error(device.chipset.notes), {
+            stage: 'connect',
+            scenarioId: 'advisory-only-device',
+            transportKind: device.transportKind,
+            deviceId: device.id
+          })
+        );
         onLog(
           'warn',
           'connect',
@@ -212,6 +230,14 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
           chipsetName: device.chipset.socFamily,
           errorDetail: err instanceof Error ? err.message : String(err)
         });
+        onRecordError?.(
+          createDiagnosticErrorEvent(err, {
+            stage: 'connect',
+            scenarioId: classified.scenarioId,
+            transportKind: transport.kind,
+            deviceId: device.id
+          })
+        );
         onLog('error', 'connect', classified.plainSummary);
       } finally {
         setBusy(false);
@@ -229,6 +255,7 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       list.forEach((d) => map.set(d.id, simTransport));
       setDeviceTransports(map);
       setDevices(list);
+      onDevicesDiscovered?.(list);
       onLog('info', 'discover', `Practice Mode loaded ${list.length} virtual device(s).`);
     } catch (err) {
       const classified = classifyTransportFailure(err, {
@@ -240,6 +267,13 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
         scenarioId: classified.scenarioId,
         errorDetail: err instanceof Error ? err.message : String(err)
       });
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'discover',
+          scenarioId: classified.scenarioId,
+          transportKind: 'simulated'
+        })
+      );
       onLog('error', 'discover', classified.plainSummary);
     } finally {
       setBusy(false);
@@ -282,6 +316,7 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
         list.forEach((d) => map.set(d.id, usbTransport));
         setDeviceTransports(map);
         setDevices(list);
+        onDevicesDiscovered?.(list);
       } catch {
         // Ignore silent paired-device probe failure
       }
@@ -314,6 +349,7 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       merged.forEach((d) => map.set(d.id, usbTransport));
       setDeviceTransports(map);
       setDevices(merged);
+      onDevicesDiscovered?.(merged);
 
       await connectDiscoveredDevice(usbTransport, picked);
     } catch (err) {
@@ -326,6 +362,13 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
         scenarioId: classified.scenarioId,
         errorDetail: err instanceof Error ? err.message : String(err)
       });
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'discover',
+          scenarioId: classified.scenarioId,
+          transportKind: 'webusb'
+        })
+      );
       onLog('warn', 'discover', classified.plainSummary);
     } finally {
       setBusy(false);
@@ -339,6 +382,13 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       const health = await onProbeBridge(bridgeUrl);
       if (!health) {
         setFallback({ scenarioId: 'bridge-unreachable' });
+        onRecordError?.(
+          createDiagnosticErrorEvent(new Error('Companion Helper was not reachable.'), {
+            stage: 'bridge',
+            scenarioId: 'bridge-unreachable',
+            transportKind: 'bridge'
+          })
+        );
         onLog('warn', 'bridge', 'Companion Helper was not reachable.');
         return;
       }
@@ -360,6 +410,13 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
           scenarioId: classified.scenarioId,
           errorDetail: err instanceof Error ? err.message : String(err)
         });
+        onRecordError?.(
+          createDiagnosticErrorEvent(err, {
+            stage: 'bridge-auth',
+            scenarioId: classified.scenarioId,
+            transportKind: 'bridge'
+          })
+        );
         onLog('warn', 'bridge', classified.plainSummary);
         return;
       }
@@ -368,10 +425,21 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       list.forEach((d) => map.set(d.id, transport));
       setDeviceTransports(map);
       setDevices(list);
+      onDevicesDiscovered?.(list);
 
       const partitioned = partitionDiscoveredDevices(list);
       if (partitioned.targetDevices.length === 0) {
         setFallback({ scenarioId: 'no-device-found' });
+        onRecordError?.(
+          createDiagnosticErrorEvent(
+            new Error(`Companion Helper found ${list.length} USB item(s), none flashable.`),
+            {
+              stage: 'discover',
+              scenarioId: 'no-device-found',
+              transportKind: 'bridge'
+            }
+          )
+        );
         onLog('info', 'discover', 'Companion Helper found no target devices.');
         return;
       }
@@ -433,6 +501,7 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       list.forEach((d) => map.set(d.id, transport));
       setDeviceTransports(map);
       setDevices(list);
+      onDevicesDiscovered?.(list);
 
       const partitioned = partitionDiscoveredDevices(list);
       if (partitioned.targetDevices.length === 1) {
@@ -448,6 +517,13 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
         scenarioId: classified.scenarioId,
         errorDetail: err instanceof Error ? err.message : String(err)
       });
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'bridge-wifi',
+          scenarioId: classified.scenarioId,
+          transportKind: 'bridge'
+        })
+      );
       onLog('warn', 'bridge', classified.plainSummary);
     } finally {
       setBusy(false);
@@ -482,10 +558,17 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       map.set(discovered.id, offlineTransport);
       setDeviceTransports(map);
       setDevices([discovered]);
+      onDevicesDiscovered?.([discovered]);
       await connectDiscoveredDevice(offlineTransport, discovered);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setOfflineError(msg);
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'offline-file',
+          transportKind: 'offline-file'
+        })
+      );
       onLog('error', 'discover', `Could not open firmware file "${file.name}": ${msg}`);
     } finally {
       setBusy(false);
@@ -686,7 +769,12 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
 
       {/* Tailored Fallback Guidance Card */}
       {fallbackCard && (
-        <FallbackGuidanceCard card={fallbackCard} onAction={handleFallbackAction} busy={busy} />
+        <FallbackGuidanceCard
+          card={fallbackCard}
+          onAction={handleFallbackAction}
+          onSaveDebugReport={onOpenDebugReport}
+          busy={busy}
+        />
       )}
 
       {/* Mode Controls (when not yet connected) */}
@@ -735,7 +823,18 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
 
           {offlineError && (
             <div className="alert alert--error" role="alert" data-testid="guided-offline-error">
-              {offlineError}
+              <div>{offlineError}</div>
+              {onOpenDebugReport && (
+                <div style={{ marginTop: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn--soft btn--sm"
+                    onClick={onOpenDebugReport}
+                  >
+                    Save Error Report to Drive
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

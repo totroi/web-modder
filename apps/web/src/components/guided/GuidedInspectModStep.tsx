@@ -16,6 +16,10 @@ import {
   type RepackedWorkspaceResult
 } from '@web-modder/core';
 import {
+  createDiagnosticErrorEvent,
+  type DiagnosticErrorEvent
+} from '../../guided/diagnostics';
+import {
   formatFriendlyDeviceSpecs,
   formatFriendlyPartitionName,
   formatFriendlySafetyBadge,
@@ -34,6 +38,8 @@ export interface GuidedInspectModStepProps {
   onPreparedModChange: (mod: PreparedModState | null) => void;
   onBackToCapture: () => void;
   onProceedToExport: () => void;
+  onRecordError?: (event: DiagnosticErrorEvent) => void;
+  onOpenDebugReport?: () => void;
   onLog: (level: 'info' | 'warn' | 'error', stage: string, message: string) => void;
 }
 
@@ -63,6 +69,8 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
   onPreparedModChange,
   onBackToCapture,
   onProceedToExport,
+  onRecordError,
+  onOpenDebugReport,
   onLog
 }) => {
   const effectiveConstraints = constraints ?? capturedBundle?.constraints ?? null;
@@ -228,13 +236,22 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
       setRepackedResult(res);
 
       if (res.blockingErrors.length > 0) {
-        setRepackError(res.blockingErrors[0] ?? 'Safety check blocked one or more modified files.');
+        const msg = res.blockingErrors[0] ?? 'Safety check blocked one or more modified files.';
+        setRepackError(msg);
+        onRecordError?.(
+          createDiagnosticErrorEvent(new Error(res.blockingErrors.join(' | ')), {
+            stage: 'mod-repack',
+            deviceId: effectiveConstraints.deviceId
+          })
+        );
         onLog('warn', 'mod', `AI workspace "${file.name}" blocked: ${res.blockingErrors.join(' | ')}`);
         return;
       }
 
       if (res.preparedMods.length === 0) {
-        setRepackError('No modified files were found inside editable/ yet. Edit a file inside editable/ first, re-zip, and drop it here.');
+        const msg =
+          'No modified files were found inside editable/ yet. Edit a file inside editable/ first, re-zip, and drop it here.';
+        setRepackError(msg);
         return;
       }
 
@@ -252,6 +269,12 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setRepackError(msg);
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'mod-repack',
+          deviceId: effectiveConstraints.deviceId
+        })
+      );
       onLog('error', 'mod', `Could not repack AI workspace "${file.name}": ${msg}`);
     } finally {
       setAiBusy(false);
@@ -289,6 +312,12 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setBuildError(msg);
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'mod-build',
+          deviceId: effectiveConstraints.deviceId
+        })
+      );
       onLog('warn', 'mod', msg);
     } finally {
       setBusy(false);
@@ -522,7 +551,14 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
 
           {repackError && (
             <div className="alert alert--error" role="alert" data-testid="guided-ai-repack-error">
-              {repackError}
+              <div>{repackError}</div>
+              {onOpenDebugReport && (
+                <div style={{ marginTop: '8px' }}>
+                  <button type="button" className="btn btn--soft btn--sm" onClick={onOpenDebugReport}>
+                    Save Error Report to Drive
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -798,7 +834,14 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
 
             {buildError && (
               <div className="alert alert--error" role="alert" data-testid="guided-mod-error">
-                {buildError}
+                <div>{buildError}</div>
+                {onOpenDebugReport && (
+                  <div style={{ marginTop: '8px' }}>
+                    <button type="button" className="btn btn--soft btn--sm" onClick={onOpenDebugReport}>
+                      Save Error Report to Drive
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

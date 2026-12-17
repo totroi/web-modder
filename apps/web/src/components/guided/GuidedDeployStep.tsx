@@ -17,6 +17,10 @@ import {
 } from '@web-modder/core';
 import { resolveFallbackGuidance } from '../../guided/fallbackMatrix';
 import {
+  createDiagnosticErrorEvent,
+  type DiagnosticErrorEvent
+} from '../../guided/diagnostics';
+import {
   formatFriendlyPartitionName,
   getPartitionSafetyClass,
   translateValidationChecks
@@ -41,6 +45,8 @@ export interface GuidedDeployStepProps {
   onBackToConnect: () => void;
   onBackToCapture: () => void;
   onBackToMod: () => void;
+  onRecordError?: (event: DiagnosticErrorEvent) => void;
+  onOpenDebugReport?: () => void;
   onLog: (level: 'info' | 'warn' | 'error', stage: string, message: string) => void;
 }
 
@@ -73,6 +79,8 @@ export const GuidedDeployStep: React.FC<GuidedDeployStepProps> = ({
   onBackToConnect,
   onBackToCapture,
   onBackToMod,
+  onRecordError,
+  onOpenDebugReport,
   onLog
 }) => {
   const [importedManifest, setImportedManifest] = useState<CaptureManifest | null>(null);
@@ -315,6 +323,14 @@ export const GuidedDeployStep: React.FC<GuidedDeployStepProps> = ({
       setConnectionEpoch((c) => c + 1);
       setFallbackScenario('disconnected-mid-write');
       setFallbackDetail(msg);
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'reconnect',
+          scenarioId: 'disconnected-mid-write',
+          transportKind: transport.kind,
+          deviceId: connectedDevice.id
+        })
+      );
       onLog('warn', 'connect', `Could not reconnect automatically: ${msg}`);
       onBackToConnect();
       return false;
@@ -532,6 +548,14 @@ export const GuidedDeployStep: React.FC<GuidedDeployStepProps> = ({
       });
       setFallbackScenario(classified.scenarioId);
       setFallbackDetail(err instanceof Error ? err.message : String(err));
+      onRecordError?.(
+        createDiagnosticErrorEvent(err, {
+          stage: 'write',
+          scenarioId: classified.scenarioId,
+          transportKind: transport.kind,
+          deviceId: connectedDevice.id
+        })
+      );
       onLog('error', 'write', classified.plainSummary);
     } finally {
       abortRef.current = null;
@@ -1035,6 +1059,7 @@ export const GuidedDeployStep: React.FC<GuidedDeployStepProps> = ({
         <FallbackGuidanceCard
           card={fallbackCard}
           onAction={handleFallbackAction}
+          onSaveDebugReport={onOpenDebugReport}
           busy={busy}
         />
       )}
