@@ -119,12 +119,15 @@ export const GuidedExportStep: React.FC<GuidedExportStepProps> = ({
     setDriveProgress(0);
     try {
       const accessToken = await requestAccessTokenImpl(effectiveClientId);
-      const zipBytes = exportBundleToZip({
+      const bundleInput = {
         manifest: capturedBundle.manifest,
         profile: capturedBundle.profile,
         constraints: capturedBundle.constraints,
         artifacts: capturedBundle.artifacts
-      });
+      };
+      const zipBytes = isTelemetryOnly
+        ? exportBundleToZip(bundleInput)
+        : await exportAiWorkspaceToZip(bundleInput);
       const result = await uploadBundleImpl({
         fileName: zipFileName,
         data: zipBytes,
