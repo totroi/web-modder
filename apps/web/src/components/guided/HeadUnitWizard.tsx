@@ -40,32 +40,38 @@ export const HeadUnitWizard: React.FC<HeadUnitWizardProps> = ({
         >
           <div className="alert-title">Best Path for Fixed-Menu Car Media Screens</div>
           <p className="guided-body-text">
-            While running normally, a CarPlay / MP5 radio’s front USB port works in{' '}
-            <strong>USB Flash-Drive host mode</strong> (expecting a thumb drive or CarPlay cable) —
-            so plugging a laptop into that front port shows an empty list. Car Bluetooth is also
-            audio-only and cannot carry firmware.
+            A CarPlay / MP5 radio’s front USB port is a <strong>USB Flash-Drive host port</strong>,
+            and your laptop’s USB port is also a USB host — so standard Mac/Windows laptops cannot
+            pretend to be a USB thumb drive over a cable. Using a small FAT32 USB flash drive is the
+            fastest way to read and update settings safely:
           </p>
           <ol className="guided-steps-list">
             <li>
-              <strong>Export settings or load an update file (easiest without tools):</strong> On your
-              car screen, open <strong>Settings -&gt; Factory Settings</strong> (common codes:{' '}
-              <span className="pill pill--muted">113266</span> or{' '}
-              <span className="pill pill--muted">112345</span>) to check for a{' '}
-              <span className="pill pill--muted">config.ini</span> export onto a USB stick, or load
-              an update file such as <span className="pill pill--muted">ISPBOOOT.BIN</span> /{' '}
-              <span className="pill pill--muted">LTTF133.img</span> / raw{' '}
-              <span className="pill pill--muted">.bin</span> here.
+              Plug an empty <strong>FAT32 USB flash drive</strong> into your car radio’s front USB
+              port.
             </li>
             <li>
-              <strong>Full backup over USB Recovery Mode (with Companion Helper):</strong> If your
-              unit has a <strong>microSD (TF) card slot</strong> or rear USB service port, booting it
-              into USB Recovery Mode lets our Companion Helper read the full internal flash over USB
-              (supports <span className="pill pill--muted">xfel</span> for Allwinner F133 / Melis
-              units).
+              On your car screen, open <strong>Settings -&gt; Factory Settings</strong> (<em>Configuração
+              de fábrica</em>) and enter the factory password (try{' '}
+              <span className="pill pill--muted">113266</span>,{' '}
+              <span className="pill pill--muted">112345</span>, or{' '}
+              <span className="pill pill--muted">112233</span>).
             </li>
             <li>
-              <strong>Explore safely first:</strong> Try Practice Mode to walk through the full AI
-              modding loop right now with no cable needed.
+              Tap <strong>Export config file</strong> (<em>exportar arquivo de configuração</em>) —
+              your radio saves <span className="pill pill--muted">Config.ini</span> onto the USB stick
+              (note: full OS updates also use files like{' '}
+              <span className="pill pill--muted">XFHF133.img</span> or{' '}
+              <span className="pill pill--muted">ISPBOOOT.BIN</span>).
+            </li>
+            <li>
+              Plug that USB stick into your computer and click{' '}
+              <strong>Load Firmware File / USB Stick</strong> below!
+            </li>
+            <li>
+              <strong>Full internal flash dump (optional):</strong> If your radio has a microSD (TF)
+              card slot or rear USB service port, USB Recovery Mode + Companion Helper (
+              <span className="pill pill--muted">xfel</span>) can read the full internal flash chip.
             </li>
           </ol>
           <div className="guided-action-stack">

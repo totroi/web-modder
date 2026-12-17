@@ -830,6 +830,36 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
             />
           </label>
 
+          <details className="guided-details" data-testid="guided-offline-config-howto">
+            <summary>
+              <span>How to get Config.ini from your car radio onto a USB stick (1 minute)</span>
+              <span className="pill pill--info">113266 Guide</span>
+            </summary>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
+              <p className="guided-muted-text">
+                Standard laptops have Host-only USB hardware and cannot emulate a FAT32 USB thumb
+                drive for your car radio, so exporting onto a USB stick is the fastest way:
+              </p>
+              <ol className="guided-steps-list">
+                <li>Plug an empty FAT32 USB flash drive into your car radio’s front USB port.</li>
+                <li>
+                  Open <strong>Settings -&gt; Factory Settings</strong> (<em>Configuração de
+                  fábrica</em>) on your car screen.
+                </li>
+                <li>
+                  Enter factory code <span className="pill pill--muted">113266</span> (or try{' '}
+                  <span className="pill pill--muted">112345</span>).
+                </li>
+                <li>
+                  Tap <strong>Export config file</strong> (<em>exportar arquivo de configuração</em>)
+                  — this saves <span className="pill pill--muted">Config.ini</span> to your USB
+                  stick.
+                </li>
+                <li>Plug that USB stick into your computer and select <span className="pill pill--muted">Config.ini</span> above.</li>
+              </ol>
+            </div>
+          </details>
+
           {offlineError && (
             <div className="alert alert--error" role="alert" data-testid="guided-offline-error">
               <div>{offlineError}</div>

@@ -344,21 +344,23 @@ function scanEmbeddedAssets(bytes: Uint8Array): Array<{
   return found;
 }
 
-function tryExtractConfigText(bytes: Uint8Array): { text: string; isJson: boolean } | null {
+function tryExtractConfigText(
+  bytes: Uint8Array
+): { text: string; rawText: string; isJson: boolean } | null {
   let end = bytes.byteLength;
   while (end > 0 && bytes[end - 1] === 0x00) {
     end--;
   }
   if (end === 0) return null;
   try {
-    const decoded = textDecoderFatal.decode(bytes.subarray(0, end));
-    for (let i = 0; i < decoded.length; i++) {
-      const c = decoded.charCodeAt(i);
+    const rawText = textDecoderFatal.decode(bytes.subarray(0, end));
+    for (let i = 0; i < rawText.length; i++) {
+      const c = rawText.charCodeAt(i);
       if ((c < 32 && c !== 9 && c !== 10 && c !== 13) || c === 127) {
         return null;
       }
     }
-    const trimmed = decoded.trim();
+    const trimmed = rawText.trim();
     if (!trimmed) return null;
     let isJson = false;
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -369,7 +371,7 @@ function tryExtractConfigText(bytes: Uint8Array): { text: string; isJson: boolea
         isJson = false;
       }
     }
-    return { text: trimmed, isJson };
+    return { text: trimmed, rawText, isJson };
   } catch {
     return null;
   }
@@ -472,8 +474,20 @@ export async function unpackArtifactToEditableFiles(
   if (partition.kind === 'config' && !partition.expectedMagicHex) {
     const cfg = tryExtractConfigText(bytes);
     if (cfg) {
-      const rel = cfg.isJson ? 'config.json' : 'config.txt';
-      await recordEditableFile(rel, textEncoder.encode(cfg.text));
+      const lowerFile = fileName.toLowerCase();
+      const preserveFileName =
+        lowerFile.endsWith('.ini') ||
+        lowerFile.endsWith('.cfg') ||
+        lowerFile.endsWith('.fex') ||
+        lowerFile.endsWith('.json') ||
+        lowerFile.endsWith('.txt');
+      const rel = preserveFileName
+        ? sanitizeArchiveFileName(fileName)
+        : cfg.isJson
+          ? 'config.json'
+          : 'config.txt';
+      const contentText = partition.pageSizeBytes === 1 || preserveFileName ? cfg.rawText : cfg.text;
+      await recordEditableFile(rel, textEncoder.encode(contentText));
       return {
         editableFiles,
         recipe: {
@@ -612,6 +626,9 @@ export function buildAiBriefMarkdown(input: {
     `- **Flash Storage:** ${constraints.storage.type.toUpperCase()} — Total ${formatByteLabel(constraints.storage.totalBytes)}, Page ${constraints.storage.pageSizeBytes} B, Erase Block ${constraints.storage.eraseBlockBytes} B, Alignment Required: ${constraints.storage.requireEraseBlockAlignment ? 'YES' : 'Optional'}`,
     constraints.osVersion ? `- **OS / Firmware:** ${constraints.osVersion}` : `- **Bootloader:** ${constraints.bootloader.type} (${constraints.bootloader.protocol})`,
     constraints.usbUpdateFileName ? `- **USB Flash Drive Target Filename:** \`${constraints.usbUpdateFileName}\`` : '',
+    ...(constraints.notes && constraints.notes.length > 0
+      ? ['', '### Detected Hardware / Firmware Notes', ...constraints.notes.map((n) => `- ${n}`)]
+      : []),
     '',
     '### Low-Resource Optimization Rules',
     '- Optimize images/PNGs/icons and eliminate unused bloated assets so RAM usage and flash footprint shrink rather than grow.',
@@ -899,9 +916,12 @@ export async function repackAiWorkspaceZip(
       }
       repackedPayload = alignZipPayload(zipInput, alignUnit);
     } else if (recipe.strategy === 'config-pad') {
-      const configPath = currentFiles.has(`${prefix}config.json`)
-        ? `${prefix}config.json`
-        : `${prefix}config.txt`;
+      const preferredNamedPath = `${prefix}${sanitizeArchiveFileName(recipe.fileName)}`;
+      const configPath = currentFiles.has(preferredNamedPath)
+        ? preferredNamedPath
+        : currentFiles.has(`${prefix}config.json`)
+          ? `${prefix}config.json`
+          : `${prefix}config.txt`;
       const rawCfg = currentFiles.get(configPath);
       if (!rawCfg) {
         blockingErrors.push(`Missing config file inside ${recipe.editableDir}/.`);
@@ -917,14 +937,18 @@ export async function repackAiWorkspaceZip(
           continue;
         }
       }
-      const targetSize = Math.ceil(Math.max(1, rawCfg.byteLength) / alignUnit) * alignUnit;
-      const padded = new Uint8Array(targetSize);
-      padded.set(rawCfg, 0);
-      if (targetSize > rawCfg.byteLength) {
-        padded.fill(0x20, rawCfg.byteLength, targetSize - 1);
-        padded[targetSize - 1] = 0x0a;
+      if (alignUnit <= 1) {
+        repackedPayload = new Uint8Array(rawCfg);
+      } else {
+        const targetSize = Math.ceil(Math.max(1, rawCfg.byteLength) / alignUnit) * alignUnit;
+        const padded = new Uint8Array(targetSize);
+        padded.set(rawCfg, 0);
+        if (targetSize > rawCfg.byteLength) {
+          padded.fill(0x20, rawCfg.byteLength, targetSize - 1);
+          padded[targetSize - 1] = 0x0a;
+        }
+        repackedPayload = padded;
       }
-      repackedPayload = padded;
     } else if (recipe.strategy === 'offset-patch') {
       const baseBytes =
         baselineBundle?.artifacts.get(recipe.fileName) ?? artEntry;

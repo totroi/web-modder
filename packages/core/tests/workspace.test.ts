@@ -234,4 +234,63 @@ describe('AI Workspace Unpack, Export, Diff & Repack Engine', () => {
     expect(await transport.verifyPartition('app_package', writeRes.readbackSha256!)).toBe(true);
     expect(bundle.manifest.artifacts[0]?.partitionName).toBe('app_package');
   });
+
+  it('parses real Melis Config.ini metadata and performs lossless unpadded AI workspace round-trip', async () => {
+    const originalIni = [
+      '[CONFIG]',
+      'factoryPaswword=113266',
+      'logoPassword=0000',
+      'appUpdateFile=XFHF133.img',
+      'mcuUpdateFile=XFH5301B.bin',
+      'uiType=2',
+      'uiID=1',
+      'uiBpp=24',
+      'lvdsBits=8',
+      '[BT]',
+      'btLocalName=CAR BT',
+      '[LINK]',
+      'carplayCarName=XFH',
+      'bLinkAutoPlay=0',
+      ''
+    ].join('\r\n');
+    const rawIniBytes = new TextEncoder().encode(originalIni);
+
+    const transport = new OfflineFirmwareTransport();
+    const dev = await transport.loadFirmwareFile('Config.ini', rawIniBytes);
+    await transport.connect(dev.id);
+    const bundle = await captureDeviceBundle(transport);
+
+    expect(bundle.constraints.identity.socFamily).toBe('Allwinner');
+    expect(bundle.constraints.identity.architecture).toBe('riscv64');
+    expect(bundle.constraints.usbUpdateFileName).toBe('Config.ini');
+    const notesText = bundle.constraints.notes.join('\n');
+    expect(notesText).toContain('XFHF133.img');
+    expect(notesText).toContain('XFH5301B.bin');
+
+    const aiZip = await exportAiWorkspaceToZip({
+      manifest: bundle.manifest,
+      profile: bundle.profile,
+      constraints: bundle.constraints,
+      artifacts: bundle.artifacts
+    });
+    const entries = unzipSync(aiZip);
+    const iniEntryKey = 'editable/device_config/Config.ini';
+    expect(entries[iniEntryKey]).toBeDefined();
+    expect(new TextDecoder().decode(entries['AI_BRIEF.md'])).toContain('XFHF133.img');
+
+    const modifiedIni = originalIni.replace('carplayCarName=XFH', 'carplayCarName=Zafira');
+    const modifiedExpectedBytes = new TextEncoder().encode(modifiedIni);
+    entries[iniEntryKey] = modifiedExpectedBytes;
+
+    const repacked = await repackAiWorkspaceZip(
+      zipSync(entries, { level: 6 }),
+      bundle.constraints,
+      bundle
+    );
+    expect(repacked.blockingErrors).toEqual([]);
+    expect(repacked.changedPartitions).toEqual(['device_config']);
+    expect(repacked.validationReports['device_config']?.canProceed).toBe(true);
+    expect(repacked.preparedMods).toHaveLength(1);
+    expect(repacked.preparedMods[0]?.payload).toEqual(modifiedExpectedBytes);
+  });
 });

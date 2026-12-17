@@ -971,7 +971,9 @@ export const GuidedDeployStep: React.FC<GuidedDeployStepProps> = ({
               )}
             </div>
 
-            {report.canProceed && activePackage && (
+            {report.canProceed && activePackage && (() => {
+              const isConfigIniUpdate = usbUpdateFileName.toLowerCase().endsWith('.ini');
+              return (
               <div
                 className="guided-card"
                 style={{ background: '#0f1928', marginTop: '6px' }}
@@ -979,21 +981,48 @@ export const GuidedDeployStep: React.FC<GuidedDeployStepProps> = ({
               >
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                   <h4 className="guided-card-title" style={{ fontSize: '0.98rem' }}>
-                    {isOfflineTransport
-                      ? 'Copy to Your USB Flash Drive (Car Radio Install)'
-                      : 'Or Save Update File for a USB Flash Drive'}
+                    {isConfigIniUpdate
+                      ? 'Save Config.ini to Your USB Flash Drive (Car Factory Menu Import)'
+                      : isOfflineTransport
+                        ? 'Copy to Your USB Flash Drive (Car Radio Install)'
+                        : 'Or Save Update File for a USB Flash Drive'}
                   </h4>
                   <span className="pill pill--info">{usbUpdateFileName}</span>
                 </div>
-                <p className="guided-muted-text">
-                  For car screens that update from a USB thumb drive instead of a laptop cable, save{' '}
-                  <strong>{usbUpdateFileName}</strong> onto a FAT32 USB flash drive.
-                </p>
-                <ol className="guided-steps-list">
-                  <li>Format an empty USB flash drive as FAT32.</li>
-                  <li>Place <strong>{usbUpdateFileName}</strong> in the top (root) folder of the USB stick.</li>
-                  <li>Turn on car ignition/power (do not turn off power mid-update) and plug the USB stick into your car screen.</li>
-                </ol>
+                {isConfigIniUpdate ? (
+                  <>
+                    <p className="guided-muted-text">
+                      Save your edited <strong>{usbUpdateFileName}</strong> back onto a FAT32 USB
+                      flash drive and import it cleanly from your car screen’s Factory Settings menu:
+                    </p>
+                    <ol className="guided-steps-list">
+                      <li>
+                        Plug your FAT32 USB flash drive into your computer and click{' '}
+                        <strong>Save Directly to USB Flash Drive Folder</strong> (or copy{' '}
+                        <strong>{usbUpdateFileName}</strong> to the top/root folder of the USB stick).
+                      </li>
+                      <li>Plug the USB flash drive into your car radio’s USB port.</li>
+                      <li>
+                        On your car screen, open <strong>Settings -&gt; Factory Settings</strong> (
+                        <em>Configuração de fábrica</em>) -&gt; enter your factory password (e.g.{' '}
+                        <strong>113266</strong>) -&gt; tap <strong>Import config file</strong> (
+                        <em>importar arquivo de configuração</em>), then save/restart your radio.
+                      </li>
+                    </ol>
+                  </>
+                ) : (
+                  <>
+                    <p className="guided-muted-text">
+                      For car screens that update from a USB thumb drive instead of a laptop cable, save{' '}
+                      <strong>{usbUpdateFileName}</strong> onto a FAT32 USB flash drive.
+                    </p>
+                    <ol className="guided-steps-list">
+                      <li>Format an empty USB flash drive as FAT32.</li>
+                      <li>Place <strong>{usbUpdateFileName}</strong> in the top (root) folder of the USB stick.</li>
+                      <li>Turn on car ignition/power (do not turn off power mid-update) and plug the USB stick into your car screen.</li>
+                    </ol>
+                  </>
+                )}
                 <div className="guided-action-stack">
                   <button
                     type="button"
@@ -1032,7 +1061,8 @@ export const GuidedDeployStep: React.FC<GuidedDeployStepProps> = ({
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

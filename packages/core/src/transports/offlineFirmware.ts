@@ -78,6 +78,24 @@ function sanitizeSafeFileBase(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, '_') || 'firmware.bin';
 }
 
+function parseIniKeyValues(text: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('[') || trimmed.startsWith('#') || trimmed.startsWith(';')) {
+      continue;
+    }
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim();
+    if (key) {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
 export class OfflineFirmwareTransport implements DeviceTransport {
   public readonly kind = 'offline-file' as const;
 
@@ -308,17 +326,63 @@ export class OfflineFirmwareTransport implements DeviceTransport {
     if (!isZip && isTextConfigExt && bytes.byteLength <= 4 * 1024 * 1024) {
       const textContent = textDecoder.decode(bytes);
       const lowerContent = textContent.toLowerCase();
+      const ini = parseIniKeyValues(textContent);
+      const appUpdateFile = ini['appUpdateFile'] ?? '';
+      const mcuUpdateFile = ini['mcuUpdateFile'] ?? '';
       const isF133 =
         lowerContent.includes('f133') ||
         lowerContent.includes('melis') ||
         lowerName.includes('f133') ||
-        lowerName.includes('melis');
+        lowerName.includes('melis') ||
+        appUpdateFile.toLowerCase().includes('f133');
       const sha = await sha256Hex(bytes);
       const deviceId = `offline-${safeFileName}-${sha.slice(0, 8)}`;
       const maxBytes = Math.max(alignUp(bytes.byteLength * 4, 4096), 64 * 1024);
       const socFamily = isF133 ? 'Allwinner' : 'Embedded Media Player';
       const boardName = isF133 ? 'allwinner-f133-melis' : 'headunit-config';
       const displayHint = findDisplayHint(bytes);
+
+      const extraNotes: string[] = [];
+      if (appUpdateFile) {
+        extraNotes.push(`Detected app firmware update filename: ${appUpdateFile}`);
+      }
+      if (mcuUpdateFile) {
+        extraNotes.push(`Detected MCU firmware update filename: ${mcuUpdateFile}`);
+      }
+      const uiSummary = [
+        ini['uiType'] ? `uiType=${ini['uiType']}` : '',
+        ini['uiID'] ? `uiID=${ini['uiID']}` : '',
+        ini['uiBpp'] ? `uiBpp=${ini['uiBpp']}` : '',
+        ini['lvdsBits'] ? `lvdsBits=${ini['lvdsBits']}` : '',
+        ini['rotateAngle'] ? `rotateAngle=${ini['rotateAngle']}` : ''
+      ]
+        .filter(Boolean)
+        .join(', ');
+      if (uiSummary) {
+        extraNotes.push(`UI / Display config: ${uiSummary}`);
+      }
+      const brandSummary = [
+        ini['carplayCarName'] ? `carplayCarName=${ini['carplayCarName']}` : '',
+        ini['btLocalName'] ? `btLocalName=${ini['btLocalName']}` : '',
+        ini['logoPassword'] ? `logoPassword=${ini['logoPassword']}` : '',
+        ini['factoryPaswword'] ? `factoryPaswword=${ini['factoryPaswword']}` : ''
+      ]
+        .filter(Boolean)
+        .join(', ');
+      if (brandSummary) {
+        extraNotes.push(`Identity & menus: ${brandSummary}`);
+      }
+      const tuningSummary = [
+        ini['maxVolume'] ? `maxVolume=${ini['maxVolume']}` : '',
+        ini['startUpDefVolume'] ? `startUpDefVolume=${ini['startUpDefVolume']}` : '',
+        ini['backLightDay'] ? `backLightDay=${ini['backLightDay']}` : '',
+        ini['backLightNight'] ? `backLightNight=${ini['backLightNight']}` : ''
+      ]
+        .filter(Boolean)
+        .join(', ');
+      if (tuningSummary) {
+        extraNotes.push(`Audio & backlight: ${tuningSummary}`);
+      }
 
       const chipset: ChipsetMatch = {
         matched: isF133,
@@ -332,7 +396,7 @@ export class OfflineFirmwareTransport implements DeviceTransport {
         confidence: isF133 ? 'high' : 'medium',
         notes: `Loaded head-unit configuration file "${safeFileName}" (${bytes.byteLength} bytes). Ready to customize in AI Workspace and export back to your USB stick.`,
         driverHints: [
-          `After editing, copy the updated ${safeFileName} back onto a FAT32 USB flash drive or SD card and import it from your car unit Settings menu.`
+          `After editing, copy the updated ${safeFileName} back onto a FAT32 USB flash drive and import it from Settings -> Factory Settings on your car screen.`
         ]
       };
 
@@ -357,7 +421,7 @@ export class OfflineFirmwareTransport implements DeviceTransport {
         storage: {
           type: 'spi-nor',
           totalBytes: maxBytes,
-          pageSizeBytes: 2048,
+          pageSizeBytes: 1,
           eraseBlockBytes: 4096,
           requireEraseBlockAlignment: false
         },
@@ -375,7 +439,7 @@ export class OfflineFirmwareTransport implements DeviceTransport {
             offsetBytes: 0,
             maxBytes,
             eraseBlockBytes: 4096,
-            pageSizeBytes: 2048,
+            pageSizeBytes: 1,
             filesystem: 'raw',
             protected: false,
             immutable: false,
@@ -385,6 +449,7 @@ export class OfflineFirmwareTransport implements DeviceTransport {
         ],
         notes: [
           `Loaded configuration file "${safeFileName}" (${bytes.byteLength} bytes).`,
+          ...extraNotes,
           'Original file stays preserved as your safety backup.'
         ]
       };
