@@ -1,0 +1,25 @@
+{
+  "name": "web-modder",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@web-modder/core && npm run build --workspace=@web-modder/bridge && npm run build --workspace=@web-modder/web",
+    "typecheck": "npm run typecheck --workspace=@web-modder/core && npm run typecheck --workspace=@web-modder/bridge && npm run typecheck --workspace=@web-modder/web",
+    "test": "npm run test --workspace=@web-modder/core && npm run test --workspace=@web-modder/bridge && npm run test --workspace=@web-modder/web",
+    "test:e2e": "playwright test",
+    "dev": "npm run dev --workspace=@web-modder/web",
+    "bridge": "node packages/bridge/dist/cli.js",
+    "preview": "npm run preview --workspace=@web-modder/web"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.0",
+    "@types/node": "^22.13.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

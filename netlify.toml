@@ -1,0 +1,22 @@
+[build]
+  command = "npm run build"
+  publish = "apps/web/dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Single-Page Application fallback
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# Security & hardware API permissions headers.
+# NOTE: Cross-Origin-Opener-Policy (COOP) and Cross-Origin-Embedder-Policy (COEP)
+# are intentionally left unset so Google Identity Services (GIS) OAuth popups work.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "usb=(self), serial=(self), hid=(self)"
