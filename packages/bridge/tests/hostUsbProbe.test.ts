@@ -318,6 +318,9 @@ describe('HostUsbProbeAdapter with mocked execFile runner', () => {
 
     const mockRunner: ExecFileRunner = async (file, args) => {
       if (file === 'which') {
+        if (args[0] === 'xfel') {
+          return { stdout: '', stderr: '', exitCode: 1 };
+        }
         return { stdout: `/usr/bin/${args[0]}\n`, stderr: '', exitCode: 0 };
       }
       if (file === 'lsusb') {
@@ -445,5 +448,74 @@ describe('HostUsbProbeAdapter with mocked execFile runner', () => {
     expect(rkRead.data).toEqual(fakeRkBoot);
     await adapter.writeArtifact('boot', fakeRkBoot);
     expect(rkWrittenBytes).toEqual(fakeRkBoot);
+  });
+
+  it('supports xfel on macOS for Allwinner F133 / D1s RISC-V SPI NOR read & write', async () => {
+    const fakeSpiDump = new Uint8Array(64).fill(0x5a);
+    let writtenBytes: Uint8Array | null = null;
+    const xfelCalls: string[][] = [];
+
+    const mockRunner: ExecFileRunner = async (file, args) => {
+      if (file === 'which') {
+        return args[0] === 'xfel'
+          ? { stdout: '/usr/local/bin/xfel\n', stderr: '', exitCode: 0 }
+          : { stdout: '', stderr: '', exitCode: 1 };
+      }
+      if (file === 'ioreg') {
+        return {
+          stdout: [
+            '+-o USB@14100000  <class IOUSBHostDevice>',
+            '    "idVendor" = 7994',
+            '    "idProduct" = 61416',
+            '    "USB Product Name" = "Allwinner FEL"',
+            '    "USB Serial Number" = "F133FEL01"'
+          ].join('\n'),
+          stderr: '',
+          exitCode: 0
+        };
+      }
+      if (file === 'xfel') {
+        xfelCalls.push(args);
+        if (args[0] === 'version') {
+          return { stdout: 'AWUSBFEX ID=0x00185900(D1/F133) dflag=0x44', stderr: '', exitCode: 0 };
+        }
+        if (args[0] === 'spinor' && args.length === 1) {
+          return { stdout: "Found spi nor flash 'W25Q128' with 16777216 bytes\n", stderr: '', exitCode: 0 };
+        }
+        if (args[0] === 'spinor' && args[1] === 'read') {
+          await writeFile(args[4]!, fakeSpiDump);
+          return { stdout: '', stderr: '', exitCode: 0 };
+        }
+        if (args[0] === 'spinor' && args[1] === 'write') {
+          writtenBytes = new Uint8Array(await readFile(args[3]!));
+          return { stdout: '', stderr: '', exitCode: 0 };
+        }
+      }
+      return { stdout: '', stderr: '', exitCode: 1 };
+    };
+
+    const adapter = new HostUsbProbeAdapter({ platform: 'darwin', execRunner: mockRunner });
+    const devs = await adapter.listDevices();
+    expect(adapter.getAvailableTools()).toEqual(['xfel']);
+    const felDev = devs.find((d) => d.usb.vendorId === 0x1f3a && d.usb.productId === 0xefe8)!;
+    expect(felDev).toBeDefined();
+
+    await adapter.connect(felDev.id);
+    const constraints = await adapter.readHardwareConstraints();
+    expect(constraints.identity.architecture).toBe('riscv64');
+    expect(constraints.identity.abi).toBe('lp64d');
+    expect(constraints.memory.ramBytes).toBe(64 * 1024 * 1024);
+    const spiPart = constraints.partitions.find((p) => p.name === 'spiflash_full');
+    expect(spiPart?.maxBytes).toBe(16777216);
+
+    const captured = await adapter.readArtifact('spiflash_full');
+    expect(captured.data).toEqual(fakeSpiDump);
+    expect(captured.meta.sha256).toBe(await sha256Hex(fakeSpiDump));
+    expect(xfelCalls.some((c) => c[0] === 'spinor' && c[1] === 'read' && c[3] === '0x1000000')).toBe(true);
+
+    const modPayload = new Uint8Array(64).fill(0x3c);
+    await adapter.writeArtifact('spiflash_full', modPayload);
+    expect(writtenBytes).toEqual(modPayload);
+    expect(xfelCalls.some((c) => c[0] === 'spinor' && c[1] === 'write' && c[2] === '0x0')).toBe(true);
   });
 });

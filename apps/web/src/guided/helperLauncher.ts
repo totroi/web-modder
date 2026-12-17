@@ -71,6 +71,7 @@ export function buildHelperLauncherScript(
       'echo "======================================================"',
       'echo "  WebModder Companion Helper Launcher (macOS)"',
       'echo "======================================================"',
+      'echo "# Tip: For Allwinner F133 / Melis car screens in USB Recovery mode, install xfel (https://github.com/xboot/xfel)"',
       'if ! command -v node >/dev/null 2>&1; then',
       '  echo ""',
       '  echo "[!] Node.js is needed to run the local USB Helper."',

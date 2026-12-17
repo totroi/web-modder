@@ -286,20 +286,30 @@ export function resolveFallbackGuidance(
       return {
         scenarioId,
         severity: 'info',
-        title: 'No device was picked in the browser popup',
-        summary: `To keep your computer safe, ${browserLabel} waits for you to choose your USB device before WebModder can see it.`,
+        title: 'No device was selected — or the popup list was empty',
+        summary: `To keep your computer safe, ${browserLabel} asks you to choose your device in its popup. If the popup list was completely empty, many car media screens keep their front USB port in Flash-Drive mode while turned on, so a laptop plugged into that port won’t show up until the unit enters USB Recovery mode or you load a file from a USB stick / microSD card.`,
         steps: [
-          'Click "Find & Connect My Device" again.',
-          'Click your device name in the small list at the top of your browser window.',
-          'Click the blue "Connect" button inside that popup.'
+          'If you saw your device in the popup and closed it by mistake: click "Find & Connect My Device", pick your device, and click Connect.',
+          'If the popup list was empty (fixed-menu / CarPlay / MP5 car radio): export config or copy firmware files onto a USB flash drive / microSD card, then click "Load Firmware / Config File" below.',
+          'Or check if your radio has a rear USB service port or microSD slot for USB Recovery Mode, and use the Companion Helper instead.'
         ],
-        secondaryTip: browserTip,
+        secondaryTip: `${browserTip} Car Bluetooth is audio-only and cannot transfer firmware.`,
         actions: [
           {
             id: 'retry-scan',
             kind: 'retry-scan',
             label: 'Find & Connect My Device',
             primary: true
+          },
+          {
+            id: 'use-offline',
+            kind: 'switch-to-offline',
+            label: 'Load Firmware / Config File'
+          },
+          {
+            id: 'use-bridge',
+            kind: 'switch-to-bridge',
+            label: 'Use Companion Helper'
           },
           {
             id: 'practice-mode',
@@ -396,7 +406,7 @@ export function resolveFallbackGuidance(
         ],
         commandSnippet: `brew install android-platform-tools dfu-util sunxi-tools && ${bridgeCmd}`,
         secondaryTip:
-          'If you already installed those tools, you only need to run "npm run bridge".',
+          'For Allwinner F133 / Melis car screens in USB Recovery mode, also install xfel (github.com/xboot/xfel). If tools are already installed, just run "npm run bridge".',
         actions: [
           {
             id: 'use-bridge',

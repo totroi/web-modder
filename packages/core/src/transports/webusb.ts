@@ -559,6 +559,8 @@ export class WebUsbTransport implements DeviceTransport {
       }
     }
 
+    const isF133RiscV = verInfo.socId === 0x00185900 || (verInfo.socId & 0xffff) === 0x1859;
+
     return {
       schemaVersion: SCHEMA_VERSION,
       deviceId: device.id,
@@ -567,19 +569,28 @@ export class WebUsbTransport implements DeviceTransport {
         vendorId: device.usb.vendorId,
         productId: device.usb.productId,
         manufacturer: device.usb.manufacturerName || 'Allwinner Technology',
-        product: device.usb.productName || `Allwinner FEL (SoC 0x${verInfo.socId.toString(16)})`,
+        product:
+          device.usb.productName ||
+          (isF133RiscV
+            ? 'Allwinner F133 / D1s FEL (RISC-V)'
+            : `Allwinner FEL (SoC 0x${verInfo.socId.toString(16)})`),
         serialNumber: device.usb.serialNumber || 'fel-brom',
         socFamily: 'Allwinner',
-        boardName: `sunxi-0x${verInfo.socId.toString(16)}`,
-        architecture: 'armv7l',
-        abi: 'armeabi-v7a'
+        boardName: isF133RiscV ? 'allwinner-f133-d1s' : `sunxi-0x${verInfo.socId.toString(16)}`,
+        architecture: isF133RiscV ? 'riscv64' : 'armv7l',
+        abi: isF133RiscV ? 'lp64d' : 'armeabi-v7a'
       },
-      memory: {
-        ramBytes: 0,
-        usableRamBytes: 0
-      },
+      memory: isF133RiscV
+        ? {
+            ramBytes: 64 * 1024 * 1024,
+            usableRamBytes: 48 * 1024 * 1024
+          }
+        : {
+            ramBytes: 0,
+            usableRamBytes: 0
+          },
       storage: {
-        type: 'spi-nand',
+        type: isF133RiscV ? 'spi-nor' : 'spi-nand',
         totalBytes: 32 * 1024,
         pageSizeBytes: 512,
         eraseBlockBytes: 4096,
@@ -620,7 +631,9 @@ export class WebUsbTransport implements DeviceTransport {
       ],
       notes: [
         `FEL VERIFY_DEVICE reported SoC ID 0x${verInfo.socId.toString(16)}, FW 0x${verInfo.firmwareVersion.toString(16)}.`,
-        'Raw NAND/eMMC read/write in FEL mode requires loading a DRAM/flash stub via Companion Bridge (`sunxi-fel`).'
+        isF133RiscV
+          ? 'Detected Allwinner F133 / D1s RISC-V SoC (64 MB integrated DDR2). Use Companion Bridge with `xfel` for full SPI NOR/NAND read and write.'
+          : 'Raw NAND/eMMC read/write in FEL mode requires loading a DRAM/flash stub via Companion Bridge (`xfel` or `sunxi-fel`).'
       ]
     };
   }

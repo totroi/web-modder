@@ -23,30 +23,49 @@ export const HeadUnitWizard: React.FC<HeadUnitWizardProps> = ({
   const renderRecommendation = () => {
     if (!screenStyle && !cableOutcome) return null;
 
-    if (screenStyle === 'mp5' || cableOutcome === 'have-file') {
+    if (
+      screenStyle === 'mp5' ||
+      cableOutcome === 'have-file' ||
+      cableOutcome === 'nothing-happened'
+    ) {
+      const testId =
+        screenStyle === 'mp5' || cableOutcome === 'have-file'
+          ? 'headunit-wizard-result-mp5'
+          : 'headunit-wizard-result-nothing';
       return (
         <div
           className="guided-fallback guided-fallback--info"
           style={{ marginTop: '10px' }}
-          data-testid="headunit-wizard-result-mp5"
+          data-testid={testId}
         >
           <div className="alert-title">Best Path for Fixed-Menu Car Media Screens</div>
           <p className="guided-body-text">
-            Most simple CarPlay / MP5 car radios use their front USB port as a USB stick port
-            (like plugging in a flash drive for music), so plugging a laptop cable directly into
-            that front port won’t show a device.
+            While running normally, a CarPlay / MP5 radio’s front USB port works in{' '}
+            <strong>USB Flash-Drive host mode</strong> (expecting a thumb drive or CarPlay cable) —
+            so plugging a laptop into that front port shows an empty list. Car Bluetooth is also
+            audio-only and cannot carry firmware.
           </p>
           <ol className="guided-steps-list">
             <li>
-              Copy your radio’s firmware file (for example <span className="pill pill--muted">ISPBOOOT.BIN</span> or{' '}
-              <span className="pill pill--muted">update.img</span>) onto your computer, or open a saved backup file.
+              <strong>Export settings or load an update file (easiest without tools):</strong> On your
+              car screen, open <strong>Settings -&gt; Factory Settings</strong> (common codes:{' '}
+              <span className="pill pill--muted">113266</span> or{' '}
+              <span className="pill pill--muted">112345</span>) to check for a{' '}
+              <span className="pill pill--muted">config.ini</span> export onto a USB stick, or load
+              an update file such as <span className="pill pill--muted">ISPBOOOT.BIN</span> /{' '}
+              <span className="pill pill--muted">LTTF133.img</span> / raw{' '}
+              <span className="pill pill--muted">.bin</span> here.
             </li>
             <li>
-              Click <strong>Load Firmware File / USB Stick</strong> below so WebModder unpacks its
-              graphics and settings for your AI.
+              <strong>Full backup over USB Recovery Mode (with Companion Helper):</strong> If your
+              unit has a <strong>microSD (TF) card slot</strong> or rear USB service port, booting it
+              into USB Recovery Mode lets our Companion Helper read the full internal flash over USB
+              (supports <span className="pill pill--muted">xfel</span> for Allwinner F133 / Melis
+              units).
             </li>
             <li>
-              When your AI finishes, WebModder prepares the updated file for your USB flash drive!
+              <strong>Explore safely first:</strong> Try Practice Mode to walk through the full AI
+              modding loop right now with no cable needed.
             </li>
           </ol>
           <div className="guided-action-stack">
@@ -57,6 +76,14 @@ export const HeadUnitWizard: React.FC<HeadUnitWizardProps> = ({
               data-testid="wizard-choose-offline-btn"
             >
               Load Firmware File / USB Stick
+            </button>
+            <button
+              type="button"
+              className="btn btn--soft btn--sm"
+              onClick={onChooseBridge}
+              data-testid="wizard-choose-bridge-btn"
+            >
+              Use Companion Helper
             </button>
             <button
               type="button"

@@ -29,6 +29,7 @@ export type FallbackActionKind =
   | 'retry-scan'
   | 'retry-operation'
   | 'switch-to-bridge'
+  | 'switch-to-offline'
   | 'check-bridge'
   | 'download-helper'
   | 'try-practice-mode'

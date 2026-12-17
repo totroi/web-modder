@@ -32,6 +32,7 @@ export const CANDIDATE_BRIDGE_TOOLS = [
   'adb',
   'fastboot',
   'dfu-util',
+  'xfel',
   'sunxi-fel',
   'rkdeveloptool'
 ] as const;
@@ -386,6 +387,20 @@ function parseAdbPackageList(
   return results;
 }
 
+export function parseXfelSpiSize(output: string): number {
+  const withBytesMatch = /\bwith\s+(\d+)\s*bytes?\b/i.exec(output);
+  if (withBytesMatch?.[1]) {
+    const val = Number.parseInt(withBytesMatch[1], 10);
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+  const hexBytesMatch = /\b0x([0-9a-fA-F]+)\s*bytes?\b/i.exec(output);
+  if (hexBytesMatch?.[1]) {
+    const val = Number.parseInt(hexBytesMatch[1], 16);
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+  return parseSunxiSpiFlashSize(output);
+}
+
 function parseSunxiSpiFlashSize(output: string): number {
   const byteMatch = /\bsize\s*[:=]\s*(\d+)\s*bytes?\b/i.exec(output) ?? /\b(\d+)\s*bytes?\b/i.exec(output);
   if (byteMatch?.[1]) {
@@ -447,6 +462,8 @@ export class HostUsbProbeAdapter implements DeviceTransport {
   private adbApkPathMap = new Map<string, string>();
   private adbConfigSnapshotZip: Uint8Array | null = null;
   private felSpiFlashBytes = 0;
+  private felBackend: 'xfel' | 'sunxi-fel' | null = null;
+  private felSpiKind: 'spinor' | 'spinand' = 'spinor';
   private rockchipPartitionMap = new Map<string, RockchipPartitionInfo>();
 
   constructor(options: HostUsbProbeAdapterOptions = {}) {
@@ -677,6 +694,8 @@ export class HostUsbProbeAdapter implements DeviceTransport {
     this.adbApkPathMap.clear();
     this.adbConfigSnapshotZip = null;
     this.felSpiFlashBytes = 0;
+    this.felBackend = null;
+    this.felSpiKind = 'spinor';
     this.rockchipPartitionMap.clear();
     this.addLog('info', 'connect', `Selected host USB device ${deviceId} (${dev.chipset.protocol}).`);
     return { ...this.connectedDevice };
@@ -691,6 +710,8 @@ export class HostUsbProbeAdapter implements DeviceTransport {
     this.adbApkPathMap.clear();
     this.adbConfigSnapshotZip = null;
     this.felSpiFlashBytes = 0;
+    this.felBackend = null;
+    this.felSpiKind = 'spinor';
     this.rockchipPartitionMap.clear();
   }
 
@@ -1122,6 +1143,131 @@ export class HostUsbProbeAdapter implements DeviceTransport {
   }
 
   private async readFelConstraints(dev: DiscoveredDevice): Promise<HardwareConstraints> {
+    const useXfel = this.availableTools.includes('xfel');
+    const useSunxi = this.availableTools.includes('sunxi-fel');
+    if (!useXfel && !useSunxi) {
+      throw new TransportError(
+        'UNSUPPORTED_PROTOCOL',
+        'Neither xfel nor sunxi-fel was found in PATH.',
+        true,
+        'Install xfel (recommended for Allwinner F133 / D1s RISC-V head units) or sunxi-tools (`sunxi-fel`).'
+      );
+    }
+
+    if (useXfel) {
+      this.felBackend = 'xfel';
+      this.felSpiKind = 'spinor';
+      const verRes = await this.runExec('xfel', ['version'], this.probeTimeoutMs);
+      if (!verRes || verRes.exitCode !== 0) {
+        throw new TransportError(
+          'PROTOCOL_ERROR',
+          `xfel version failed${verRes ? `: ${verRes.stderr.trim() || verRes.stdout.trim()}` : ''}`,
+          true,
+          'Verify Allwinner FEL device (0x1F3A:0xEFE8) is connected and accessible.'
+        );
+      }
+
+      const verLine = verRes.stdout.trim() || verRes.stderr.trim() || 'AWUSBFEX';
+      const socMatch = /(?:ID=|soc=)([0-9a-fx()/\w-]+)/i.exec(verLine);
+      const socStr = socMatch?.[1] ?? 'sunxi';
+      const isF133 = /1859|f133|d1s|\bd1\b/i.test(verLine);
+
+      let spiFlashBytes = 0;
+      const norRes = await this.runExec('xfel', ['spinor'], this.probeTimeoutMs);
+      const norSize =
+        norRes && norRes.exitCode === 0
+          ? parseXfelSpiSize(`${norRes.stdout}\n${norRes.stderr}`)
+          : 0;
+      if (norSize > 0) {
+        this.felSpiKind = 'spinor';
+        spiFlashBytes = norSize;
+      } else {
+        const nandRes = await this.runExec('xfel', ['spinand'], this.probeTimeoutMs);
+        const nandSize =
+          nandRes && nandRes.exitCode === 0
+            ? parseXfelSpiSize(`${nandRes.stdout}\n${nandRes.stderr}`)
+            : 0;
+        if (nandSize > 0) {
+          this.felSpiKind = 'spinand';
+          spiFlashBytes = nandSize;
+        }
+      }
+      this.felSpiFlashBytes = spiFlashBytes;
+
+      const partitions: PartitionConstraint[] = [
+        {
+          name: 'sram',
+          kind: 'bootloader',
+          offsetBytes: 0x2000,
+          maxBytes: 32 * 1024,
+          eraseBlockBytes: 4096,
+          pageSizeBytes: 512,
+          filesystem: 'raw',
+          protected: true,
+          immutable: false,
+          readable: true,
+          writable: true
+        }
+      ];
+
+      if (spiFlashBytes > 0) {
+        partitions.push({
+          name: 'spiflash_full',
+          kind: 'full-flash',
+          offsetBytes: 0,
+          maxBytes: spiFlashBytes,
+          eraseBlockBytes: 4096,
+          pageSizeBytes: this.felSpiKind === 'spinand' ? 2048 : 256,
+          filesystem: 'raw',
+          protected: false,
+          immutable: false,
+          readable: true,
+          writable: true
+        });
+      }
+
+      return {
+        schemaVersion: SCHEMA_VERSION,
+        deviceId: dev.id,
+        capturedAt: new Date().toISOString(),
+        identity: {
+          vendorId: dev.usb.vendorId,
+          productId: dev.usb.productId,
+          manufacturer: 'Allwinner Technology',
+          product: dev.usb.productName || (isF133 ? 'Allwinner F133 / D1s FEL' : `Allwinner FEL (${socStr})`),
+          serialNumber: dev.usb.serialNumber || 'fel',
+          socFamily: 'Allwinner',
+          boardName: isF133 ? 'allwinner-f133-d1s' : `sunxi-${socStr}`,
+          architecture: isF133 ? 'riscv64' : 'armv7l',
+          abi: isF133 ? 'lp64d' : 'armeabi-v7a'
+        },
+        memory: isF133
+          ? { ramBytes: 64 * 1024 * 1024, usableRamBytes: 48 * 1024 * 1024 }
+          : { ramBytes: 0, usableRamBytes: 0 },
+        storage: {
+          type: this.felSpiKind === 'spinand' ? 'spi-nand' : 'spi-nor',
+          totalBytes: spiFlashBytes > 0 ? spiFlashBytes : 32 * 1024,
+          pageSizeBytes: this.felSpiKind === 'spinand' ? 2048 : 256,
+          eraseBlockBytes: 4096,
+          requireEraseBlockAlignment: spiFlashBytes > 0
+        },
+        bootloader: {
+          type: 'Allwinner BROM FEL (xfel)',
+          protocol: 'allwinner-fel',
+          locked: false
+        },
+        partitions,
+        notes: [
+          `xfel version: ${verLine}`,
+          ...(spiFlashBytes > 0
+            ? [`SPI flash detected via xfel ${this.felSpiKind} (${spiFlashBytes} bytes).`]
+            : [`No SPI NOR/NAND flash reported by xfel; SRAM read/write available.`])
+        ]
+      };
+    }
+
+    this.felBackend = 'sunxi-fel';
+    this.felSpiKind = 'spinor';
     this.requireTool('sunxi-fel', dev);
     const res = await this.runExec('sunxi-fel', ['ver'], this.probeTimeoutMs);
     if (!res || res.exitCode !== 0) {
@@ -1343,8 +1489,47 @@ export class HostUsbProbeAdapter implements DeviceTransport {
           );
         }
       } else if (dev.chipset.protocol === 'allwinner-fel') {
-        this.requireTool('sunxi-fel', dev);
-        if (partitionName === 'sram') {
+        const backend =
+          this.felBackend ?? (this.availableTools.includes('xfel') ? 'xfel' : 'sunxi-fel');
+        this.requireTool(backend, dev);
+        if (backend === 'xfel') {
+          if (partitionName === 'sram') {
+            const res = await this.runExec(
+              'xfel',
+              ['read', '0x2000', '0x8000', outPath],
+              this.transferTimeoutMs,
+              signal
+            );
+            if (!res || res.exitCode !== 0) {
+              throw new TransportError(
+                'PROTOCOL_ERROR',
+                `xfel read failed${res ? `: ${res.stderr.trim() || res.stdout.trim()}` : ''}`,
+                true
+              );
+            }
+          } else if (partitionName === 'spiflash_full' && this.felSpiFlashBytes > 0) {
+            const res = await this.runExec(
+              'xfel',
+              [this.felSpiKind, 'read', '0x0', `0x${this.felSpiFlashBytes.toString(16)}`, outPath],
+              this.transferTimeoutMs,
+              signal
+            );
+            if (!res || res.exitCode !== 0) {
+              throw new TransportError(
+                'PROTOCOL_ERROR',
+                `xfel ${this.felSpiKind} read failed${res ? `: ${res.stderr.trim() || res.stdout.trim()}` : ''}`,
+                true
+              );
+            }
+          } else {
+            throw new TransportError(
+              'UNSUPPORTED_PROTOCOL',
+              `xfel capture for "${partitionName}" requires probing SPI flash first via hardware constraints.`,
+              true,
+              'Use `sram` or `spiflash_full` when SPI NOR/NAND flash is detected.'
+            );
+          }
+        } else if (partitionName === 'sram') {
           const res = await this.runExec(
             'sunxi-fel',
             ['read', '0x2000', '0x8000', outPath],
@@ -1546,19 +1731,37 @@ export class HostUsbProbeAdapter implements DeviceTransport {
             );
           }
         } else if (dev.chipset.protocol === 'allwinner-fel' && partitionName === 'spiflash_full') {
-          this.requireTool('sunxi-fel', dev);
-          const res = await this.runExec(
-            'sunxi-fel',
-            ['spiflash-write', '0', inPath],
-            this.transferTimeoutMs,
-            signal
-          );
-          if (!res || res.exitCode !== 0) {
-            throw new TransportError(
-              'PROTOCOL_ERROR',
-              `sunxi-fel spiflash-write failed${res ? `: ${res.stderr.trim() || res.stdout.trim()}` : ''}`,
-              true
+          const backend =
+            this.felBackend ?? (this.availableTools.includes('xfel') ? 'xfel' : 'sunxi-fel');
+          this.requireTool(backend, dev);
+          if (backend === 'xfel') {
+            const res = await this.runExec(
+              'xfel',
+              [this.felSpiKind, 'write', '0x0', inPath],
+              this.transferTimeoutMs,
+              signal
             );
+            if (!res || res.exitCode !== 0) {
+              throw new TransportError(
+                'PROTOCOL_ERROR',
+                `xfel ${this.felSpiKind} write failed${res ? `: ${res.stderr.trim() || res.stdout.trim()}` : ''}`,
+                true
+              );
+            }
+          } else {
+            const res = await this.runExec(
+              'sunxi-fel',
+              ['spiflash-write', '0', inPath],
+              this.transferTimeoutMs,
+              signal
+            );
+            if (!res || res.exitCode !== 0) {
+              throw new TransportError(
+                'PROTOCOL_ERROR',
+                `sunxi-fel spiflash-write failed${res ? `: ${res.stderr.trim() || res.stdout.trim()}` : ''}`,
+                true
+              );
+            }
           }
         } else if (
           dev.chipset.protocol === 'adb' &&

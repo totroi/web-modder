@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   BridgeTransport,
   FEL_CMD,
+  OfflineFirmwareTransport,
   SimulatedTransport,
   TransportError,
   WebSerialTransport,
@@ -216,6 +217,9 @@ describe('WebUsbTransport', () => {
     await transport.connect(d!.id);
     const constraints = await transport.readHardwareConstraints();
     expect(constraints.bootloader.protocol).toBe('allwinner-fel');
+    expect(constraints.identity.architecture).toBe('riscv64');
+    expect(constraints.identity.abi).toBe('lp64d');
+    expect(constraints.memory.ramBytes).toBe(64 * 1024 * 1024);
     expect(new DataView(sentOut[0]!.buffer).getUint32(16, true)).toBe(FEL_CMD.VERIFY_DEVICE);
 
     await expect(transport.readArtifact('nand_raw')).rejects.toMatchObject({
@@ -545,5 +549,42 @@ describe('BridgeTransport', () => {
     expect(neverCalled).not.toHaveBeenCalled();
 
     clearSpy.mockRestore();
+  });
+});
+
+describe('OfflineFirmwareTransport Allwinner F133 / Melis support', () => {
+  it('loads exported config.ini with F133/Melis metadata into device_config partition', async () => {
+    const transport = new OfflineFirmwareTransport();
+    const iniBytes = new TextEncoder().encode(
+      '[system]\nos=Melis-20220511\napp=F133-XFH-AKW-HY-20250616103521\nscreen=800x480\n'
+    );
+    const dev = await transport.loadFirmwareFile('config.ini', iniBytes);
+    await transport.connect(dev.id);
+    const constraints = await transport.readHardwareConstraints();
+    expect(constraints.identity.socFamily).toBe('Allwinner');
+    expect(constraints.identity.architecture).toBe('riscv64');
+    expect(constraints.memory.ramBytes).toBe(64 * 1024 * 1024);
+    expect(constraints.usbUpdateFileName).toBe('config.ini');
+    expect(constraints.partitions.map((p) => p.name)).toEqual(['device_config']);
+
+    const { data } = await transport.readArtifact('device_config');
+    expect(data).toEqual(iniBytes);
+  });
+
+  it('loads raw F133 Melis SPI dump with riscv64 architecture and 64 MB RAM hints', async () => {
+    const transport = new OfflineFirmwareTransport();
+    const rawDump = new Uint8Array(8192);
+    rawDump.set(new TextEncoder().encode('eGON.BT0'), 0);
+    rawDump.set(new TextEncoder().encode('Melis-20220511 F133-XFH 800x480'), 256);
+
+    const dev = await transport.loadFirmwareFile('f133_spi_dump.bin', rawDump);
+    await transport.connect(dev.id);
+    const constraints = await transport.readHardwareConstraints();
+    expect(constraints.identity.socFamily).toBe('Allwinner');
+    expect(constraints.identity.boardName).toBe('allwinner-f133-melis');
+    expect(constraints.identity.architecture).toBe('riscv64');
+    expect(constraints.identity.abi).toBe('lp64d');
+    expect(constraints.memory.ramBytes).toBe(64 * 1024 * 1024);
+    expect(constraints.storage.type).toBe('spi-nor');
   });
 });

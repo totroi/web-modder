@@ -112,6 +112,9 @@ describe('fallbackMatrix', () => {
       browserBrand: 'chrome'
     });
     expect(androidCancelled.secondaryTip).toMatch(/USB OTG/i);
+    expect(androidCancelled.summary).toMatch(/empty/i);
+    expect(androidCancelled.summary).toMatch(/Flash-Drive/i);
+    expect(androidCancelled.actions.some((a) => a.kind === 'switch-to-offline')).toBe(true);
 
     const winDriver = resolveFallbackGuidance('windows-driver-locked', {
       osBrand: 'windows',

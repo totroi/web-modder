@@ -89,8 +89,11 @@ export function identifyChipset(
         protocol: 'allwinner-fel',
         supportLevel: 'direct-supported',
         confidence: 'high',
-        notes: 'Allwinner USB FEL bootloader mode detected. Supports direct SRAM/device ID reads via WebUSB or full flash operations via Companion Bridge (sunxi-fel).',
-        driverHints: ['On Windows, bind WinUSB to USB VID_1F3A&PID_EFE8 using Zadig.', 'For full SPI-NAND/eMMC dumps, use Companion Bridge with sunxi-fel.']
+        notes: 'Allwinner USB FEL bootloader mode detected. Supports direct SRAM/device ID reads via WebUSB or full SPI flash dump/flash via Companion Bridge (xfel recommended for F133/D1s RISC-V, or sunxi-fel).',
+        driverHints: [
+          'On Windows, bind WinUSB to USB VID_1F3A&PID_EFE8 using Zadig.',
+          'For full SPI NOR/NAND dumps on F133 / D1s RISC-V or ARM Allwinner units, use Companion Bridge with `xfel` (recommended) or `sunxi-fel`.'
+        ]
       };
     }
     if (pid === 0x1007) {

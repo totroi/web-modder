@@ -298,6 +298,136 @@ export class OfflineFirmwareTransport implements DeviceTransport {
       }
     }
 
+    // 2.5 Exported Text / INI Configuration Files (e.g. Melis config.ini, sys_config.fex, .cfg, .json, .txt)
+    const isTextConfigExt =
+      lowerName.endsWith('.ini') ||
+      lowerName.endsWith('.cfg') ||
+      lowerName.endsWith('.fex') ||
+      lowerName.endsWith('.json') ||
+      lowerName.endsWith('.txt');
+    if (!isZip && isTextConfigExt && bytes.byteLength <= 4 * 1024 * 1024) {
+      const textContent = textDecoder.decode(bytes);
+      const lowerContent = textContent.toLowerCase();
+      const isF133 =
+        lowerContent.includes('f133') ||
+        lowerContent.includes('melis') ||
+        lowerName.includes('f133') ||
+        lowerName.includes('melis');
+      const sha = await sha256Hex(bytes);
+      const deviceId = `offline-${safeFileName}-${sha.slice(0, 8)}`;
+      const maxBytes = Math.max(alignUp(bytes.byteLength * 4, 4096), 64 * 1024);
+      const socFamily = isF133 ? 'Allwinner' : 'Embedded Media Player';
+      const boardName = isF133 ? 'allwinner-f133-melis' : 'headunit-config';
+      const displayHint = findDisplayHint(bytes);
+
+      const chipset: ChipsetMatch = {
+        matched: isF133,
+        socFamily,
+        chipsetCandidates: isF133
+          ? ['Allwinner F133 / D1s (Melis)', '1-DIN MP5 CarPlay Unit']
+          : ['Head-Unit Configuration File'],
+        deviceCategory: 'car-head-unit',
+        protocol: 'unknown',
+        supportLevel: 'direct-supported',
+        confidence: isF133 ? 'high' : 'medium',
+        notes: `Loaded head-unit configuration file "${safeFileName}" (${bytes.byteLength} bytes). Ready to customize in AI Workspace and export back to your USB stick.`,
+        driverHints: [
+          `After editing, copy the updated ${safeFileName} back onto a FAT32 USB flash drive or SD card and import it from your car unit Settings menu.`
+        ]
+      };
+
+      const constraints: HardwareConstraints = {
+        schemaVersion: SCHEMA_VERSION,
+        deviceId,
+        capturedAt: new Date().toISOString(),
+        identity: {
+          vendorId: isF133 ? 0x1f3a : 0x0000,
+          productId: 0x0000,
+          manufacturer: socFamily,
+          product: `${fileName} (${socFamily})`,
+          serialNumber: sha.slice(0, 12),
+          socFamily,
+          boardName,
+          architecture: isF133 ? 'riscv64' : 'armv7l',
+          abi: isF133 ? 'lp64d' : 'armeabi-v7a'
+        },
+        memory: isF133
+          ? { ramBytes: 64 * 1024 * 1024, usableRamBytes: 48 * 1024 * 1024 }
+          : { ramBytes: 0, usableRamBytes: 0 },
+        storage: {
+          type: 'spi-nor',
+          totalBytes: maxBytes,
+          pageSizeBytes: 2048,
+          eraseBlockBytes: 4096,
+          requireEraseBlockAlignment: false
+        },
+        ...(displayHint ? { display: displayHint } : {}),
+        bootloader: {
+          type: 'USB Flash Drive Config Export / Import',
+          protocol: 'unknown',
+          locked: false
+        },
+        usbUpdateFileName: safeFileName,
+        partitions: [
+          {
+            name: 'device_config',
+            kind: 'config',
+            offsetBytes: 0,
+            maxBytes,
+            eraseBlockBytes: 4096,
+            pageSizeBytes: 2048,
+            filesystem: 'raw',
+            protected: false,
+            immutable: false,
+            readable: true,
+            writable: true
+          }
+        ],
+        notes: [
+          `Loaded configuration file "${safeFileName}" (${bytes.byteLength} bytes).`,
+          'Original file stays preserved as your safety backup.'
+        ]
+      };
+
+      const device: DiscoveredDevice = {
+        id: deviceId,
+        transportKind: 'offline-file',
+        usb: {
+          vendorId: constraints.identity.vendorId,
+          productId: constraints.identity.productId,
+          manufacturerName: socFamily,
+          productName: fileName
+        },
+        chipset,
+        connected: false
+      };
+
+      const artifacts = new Map<string, { meta: CapturedArtifactMeta; data: Uint8Array }>();
+      artifacts.set('device_config', {
+        meta: {
+          id: `${deviceId}-device_config`,
+          partitionName: 'device_config',
+          fileName: safeFileName,
+          kind: 'config',
+          offsetBytes: 0,
+          sizeBytes: bytes.byteLength,
+          sha256: sha,
+          capturedAt: new Date().toISOString(),
+          verifiedReadback: true
+        },
+        data: new Uint8Array(bytes)
+      });
+
+      this.entries.set(deviceId, {
+        device,
+        constraints,
+        artifacts,
+        usbUpdateFileName: safeFileName
+      });
+      this.addLog('info', 'discover', `Loaded offline config "${safeFileName}" (${socFamily}).`);
+      return { ...device };
+    }
+
     // 3. Raw Binary Firmware Images (Sunplus ISPBOOOT.BIN, Allwinner Melis/Imagewty, SquashFS, Rockchip, SPI flash dumps)
     const sha = await sha256Hex(bytes);
     const deviceId = `offline-${safeFileName}-${sha.slice(0, 8)}`;
@@ -307,13 +437,23 @@ export class OfflineFirmwareTransport implements DeviceTransport {
       containsAsciiToken(bytes, 'ISPBOOOT') ||
       containsAsciiToken(bytes, 'SPHE8368') ||
       containsAsciiToken(bytes, 'SPHE8288');
+    const hasMelisToken =
+      containsAsciiToken(bytes, 'MELIS', 65536) ||
+      containsAsciiToken(bytes, 'Melis-', 65536) ||
+      containsAsciiToken(bytes, 'F133', 65536);
     const isAllwinnerImg =
       containsAsciiToken(bytes, 'IMAGEWTY', 256) ||
       containsAsciiToken(bytes, 'eGON.BT0', 256) ||
-      containsAsciiToken(bytes, 'MELIS', 65536) ||
+      hasMelisToken ||
       lowerName.includes('melis') ||
       lowerName.includes('f133') ||
       lowerName.includes('t113');
+    const isF133Melis =
+      isAllwinnerImg &&
+      (lowerName.includes('f133') ||
+        lowerName.includes('melis') ||
+        containsAsciiToken(bytes, 'F133', 65536) ||
+        containsAsciiToken(bytes, 'Melis-', 65536));
     const isRockchipImg =
       startsWithBytes(bytes, [0x52, 0x4b, 0x46, 0x57]) || // RKFW
       startsWithBytes(bytes, [0x52, 0x4b, 0x41, 0x46]);   // RKAF
@@ -326,6 +466,9 @@ export class OfflineFirmwareTransport implements DeviceTransport {
     let expectedMagicHex: string | undefined;
     let usbUpdateFileName = safeFileName;
     let storageType: HardwareConstraints['storage']['type'] = 'spi-nor';
+    let architecture = 'armv7l';
+    let abi = 'armeabi-v7a';
+    let memory = { ramBytes: 0, usableRamBytes: 0 };
 
     if (isSunplus) {
       socFamily = 'Sunplus';
@@ -335,9 +478,14 @@ export class OfflineFirmwareTransport implements DeviceTransport {
       storageType = 'spi-nand';
     } else if (isAllwinnerImg) {
       socFamily = 'Allwinner';
-      boardName = 'allwinner-melis-mp5';
+      boardName = isF133Melis ? 'allwinner-f133-melis' : 'allwinner-melis-mp5';
       filesystem = 'melis';
       storageType = 'spi-nor';
+      if (isF133Melis) {
+        architecture = 'riscv64';
+        abi = 'lp64d';
+        memory = { ramBytes: 64 * 1024 * 1024, usableRamBytes: 48 * 1024 * 1024 };
+      }
     } else if (isRockchipImg) {
       socFamily = 'Rockchip';
       boardName = 'rockchip-update-img';
@@ -369,7 +517,7 @@ export class OfflineFirmwareTransport implements DeviceTransport {
       chipsetCandidates: isSunplus
         ? ['Sunplus SPHE8368', 'Sunplus SPHE8288', '1-DIN MP5 CarPlay Unit']
         : isAllwinnerImg
-          ? ['Allwinner F133 / F1C200s (Melis)', 'Allwinner T113']
+          ? ['Allwinner F133 / D1s (Melis)', 'Allwinner F1C200s (Melis)', 'Allwinner T113']
           : [boardName],
       deviceCategory: 'car-head-unit',
       protocol: 'unknown',
@@ -393,10 +541,10 @@ export class OfflineFirmwareTransport implements DeviceTransport {
         serialNumber: sha.slice(0, 12),
         socFamily,
         boardName,
-        architecture: 'armv7l',
-        abi: 'armeabi-v7a'
+        architecture,
+        abi
       },
-      memory: { ramBytes: 0, usableRamBytes: 0 },
+      memory,
       storage: {
         type: storageType,
         totalBytes: maxBytes,

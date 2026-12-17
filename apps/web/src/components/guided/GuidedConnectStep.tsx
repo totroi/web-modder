@@ -609,6 +609,9 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       case 'switch-to-bridge':
         handleSwitchMode('bridge');
         break;
+      case 'switch-to-offline':
+        handleSwitchMode('offline-file');
+        break;
       case 'check-bridge':
         if (mode !== 'bridge') {
           handleSwitchMode('bridge');
@@ -803,17 +806,23 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
         <div className="guided-card" data-testid="guided-offline-box">
           <h3 className="guided-card-title">Open Firmware File or USB Flash Drive</h3>
           <p className="guided-body-text">
-            Have a car radio firmware file (such as <span className="pill pill--muted">ISPBOOOT.BIN</span>,{' '}
-            <span className="pill pill--muted">update.img</span>, an Android <span className="pill pill--muted">.apk</span>,
-            or a WebModder <span className="pill pill--muted">.zip</span>)? Open it here — WebModder reads its specs,
+            Have a car radio firmware, backup, or settings file (such as{' '}
+            <span className="pill pill--muted">config.ini</span>,{' '}
+            <span className="pill pill--muted">LTTF133.img</span>,{' '}
+            <span className="pill pill--muted">ISPBOOOT.BIN</span>, raw flash{' '}
+            <span className="pill pill--muted">.bin</span>, Android{' '}
+            <span className="pill pill--muted">.apk</span>, or WebModder{' '}
+            <span className="pill pill--muted">.zip</span>)? Open it here — WebModder reads its specs,
             unpacks editable graphics and settings for your AI, and gets your updated file ready for a USB flash drive.
           </p>
 
           <label className="field">
-            <span className="field-label">Choose a firmware, app, or backup file (.bin, .img, .zip, .apk)</span>
+            <span className="field-label">
+              Choose a firmware, config, app, or backup file (.bin, .img, .ini, .zip, .apk)
+            </span>
             <input
               type="file"
-              accept=".bin,.img,.zip,.apk,application/zip,application/octet-stream"
+              accept=".bin,.img,.zip,.apk,.ini,.cfg,.fex,.json,.txt,.squashfs,.sqsh,application/zip,application/octet-stream"
               className="guided-file-input"
               disabled={busy}
               onChange={(e) => void handleLoadOfflineFirmware(e)}
@@ -874,7 +883,8 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
               {probeState.bridgeAvailableTools.includes('fastboot') && (
                 <span className="pill pill--ok">Fastboot Ready</span>
               )}
-              {probeState.bridgeAvailableTools.includes('sunxi-fel') && (
+              {(probeState.bridgeAvailableTools.includes('sunxi-fel') ||
+                probeState.bridgeAvailableTools.includes('xfel')) && (
                 <span className="pill pill--ok">Allwinner Recovery Ready</span>
               )}
               {probeState.bridgeAvailableTools.includes('dfu-util') && (
