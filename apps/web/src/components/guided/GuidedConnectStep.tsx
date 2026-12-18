@@ -333,7 +333,7 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
     usbTransport
   ]);
 
-  const handleFindDirectUsb = async () => {
+  const handleFindDirectUsb = async (unfiltered = false) => {
     if (probeState.initialFallbackScenario) {
       setFallback({ scenarioId: probeState.initialFallbackScenario });
       return;
@@ -342,7 +342,7 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
     setBusy(true);
     setFallback(null);
     try {
-      const picked = await usbTransport.requestDevice();
+      const picked = await usbTransport.requestDevice(unfiltered ? [] : undefined);
       const list = await usbTransport.listDevices();
       const merged = list.some((d) => d.id === picked.id) ? list : [picked, ...list];
       const map = new Map<string, DeviceTransport>();
@@ -622,6 +622,9 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
       case 'download-helper':
         handleDownloadHelperScript();
         break;
+      case 'scan-all-usb':
+        void handleFindDirectUsb(true);
+        break;
       case 'retry-scan':
       case 'retry-operation':
         if (mode === 'simulated') {
@@ -793,10 +796,19 @@ export const GuidedConnectStep: React.FC<GuidedConnectStepProps> = ({
               type="button"
               className={fallbackCard ? 'btn btn--soft' : 'btn--cta-primary'}
               disabled={busy}
-              onClick={() => void handleFindDirectUsb()}
+              onClick={() => void handleFindDirectUsb(false)}
               data-testid="guided-connect-primary-btn"
             >
               {busy ? 'Looking for Device...' : 'Find & Connect My Device'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--soft"
+              disabled={busy}
+              onClick={() => void handleFindDirectUsb(true)}
+              data-testid="guided-connect-all-usb-btn"
+            >
+              Show ALL USB Devices (Any Brand)
             </button>
           </div>
         </div>

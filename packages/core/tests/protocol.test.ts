@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AW_USB_READ,
+  AW_USB_WRITE,
   FEL_CMD,
   appendDfuSuffix,
   decodeFelResponse,
   encodeFastbootCommand,
   encodeFelRequest,
+  encodeFelUsbRequest,
   parseCpuInfo,
   parseDfuStatus,
   parseDfuSuffix,
@@ -75,6 +78,23 @@ describe('protocol helpers', () => {
     const parsedVer = parseFelVersion(ver);
     expect(parsedVer.signature).toBe('AWUSBFEX');
     expect(parsedVer.socId).toBe(0x00185900);
+
+    const usbReadReq = encodeFelUsbRequest('read', 32);
+    expect(usbReadReq.byteLength).toBe(32);
+    expect(String.fromCharCode(usbReadReq[0]!, usbReadReq[1]!, usbReadReq[2]!, usbReadReq[3]!)).toBe('AWUC');
+    const readView = new DataView(usbReadReq.buffer);
+    expect(readView.getUint32(8, true)).toBe(32);
+    expect(readView.getUint32(12, true)).toBe(0x0c000000);
+    expect(readView.getUint16(16, true)).toBe(AW_USB_READ);
+    expect(readView.getUint32(18, true)).toBe(32);
+
+    const usbWriteReq = encodeFelUsbRequest('write', 16);
+    expect(usbWriteReq.byteLength).toBe(32);
+    const writeView = new DataView(usbWriteReq.buffer);
+    expect(writeView.getUint32(8, true)).toBe(16);
+    expect(writeView.getUint32(12, true)).toBe(0x0c000000);
+    expect(writeView.getUint16(16, true)).toBe(AW_USB_WRITE);
+    expect(writeView.getUint32(18, true)).toBe(16);
   });
 
   it('handles USB DFU status and suffix CRC verification', () => {

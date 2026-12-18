@@ -5,7 +5,8 @@ import {
   DFU_STATE,
   parseDfuStatus,
   decodeFelResponse,
-  encodeFelRequest,
+  encodeFelCommandPacket,
+  encodeFelUsbRequest,
   encodeFastbootCommand,
   FEL_CMD,
   parseFastbootResponse,
@@ -152,6 +153,7 @@ export class WebUsbTransport implements DeviceTransport {
   private bulkInEp: number | null = null;
   private bulkOutEp: number | null = null;
   private lastConstraints: HardwareConstraints | null = null;
+  private felScratchpadAddr = 0x00002000;
 
   constructor(options: WebUsbTransportOptions = {}) {
     this.usbOverride = options.usb;
@@ -191,8 +193,15 @@ export class WebUsbTransport implements DeviceTransport {
       { vendorId: 0x04fc },
       { vendorId: 0x0483 },
       { vendorId: 0x28e9 },
+      { vendorId: 0x1a86 },
+      { vendorId: 0x10c4 },
+      { vendorId: 0x0403 },
+      { vendorId: 0x067b },
+      { vendorId: 0x0525 },
+      { vendorId: 0x1d6b },
       { classCode: 0xff },
-      { classCode: 0xfe }
+      { classCode: 0xfe },
+      { classCode: 0x02 }
     ]
   ): Promise<DiscoveredDevice> {
     const api = this.getUsbApi();
@@ -308,6 +317,7 @@ export class WebUsbTransport implements DeviceTransport {
       connected: true
     };
     this.lastConstraints = null;
+    this.felScratchpadAddr = 0x00002000;
     this.addLog('info', 'connect', `Connected WebUSB device ${deviceId} (${chipset.protocol}).`);
     return { ...this.connectedDevice };
   }
@@ -356,6 +366,7 @@ export class WebUsbTransport implements DeviceTransport {
     this.bulkInEp = null;
     this.bulkOutEp = null;
     this.lastConstraints = null;
+    this.felScratchpadAddr = 0x00002000;
     this.addLog('info', 'disconnect', 'Disconnected WebUSB device.');
   }
 
@@ -532,34 +543,74 @@ export class WebUsbTransport implements DeviceTransport {
     };
   }
 
+  private async felUsbWrite(
+    usbDev: WebUsbDeviceLike,
+    inEp: number,
+    outEp: number,
+    payload: Uint8Array
+  ): Promise<void> {
+    await usbDev.transferOut(outEp, encodeFelUsbRequest('write', payload.byteLength) as BufferSource);
+    await usbDev.transferOut(outEp, payload as BufferSource);
+    const statusRes = await usbDev.transferIn(inEp, 13);
+    const status = decodeFelResponse(dataViewToUint8Array(statusRes.data));
+    if (!status.ok) {
+      throw new TransportError('PROTOCOL_ERROR', `FEL USB write failed with status ${status.status}.`);
+    }
+  }
+
+  private async felUsbRead(
+    usbDev: WebUsbDeviceLike,
+    inEp: number,
+    outEp: number,
+    length: number
+  ): Promise<Uint8Array> {
+    await usbDev.transferOut(outEp, encodeFelUsbRequest('read', length) as BufferSource);
+    const out = new Uint8Array(length);
+    let offset = 0;
+    while (offset < length) {
+      const chunkRes = await usbDev.transferIn(inEp, length - offset);
+      const chunk = dataViewToUint8Array(chunkRes.data);
+      if (chunk.byteLength === 0) break;
+      const take = Math.min(chunk.byteLength, length - offset);
+      out.set(chunk.subarray(0, take), offset);
+      offset += take;
+    }
+    const statusRes = await usbDev.transferIn(inEp, 13);
+    const status = decodeFelResponse(dataViewToUint8Array(statusRes.data));
+    if (!status.ok) {
+      throw new TransportError('PROTOCOL_ERROR', `FEL USB read failed with status ${status.status}.`);
+    }
+    return offset === length ? out : out.subarray(0, offset);
+  }
+
+  private async felSendCommand(
+    usbDev: WebUsbDeviceLike,
+    inEp: number,
+    outEp: number,
+    cmd: number,
+    address = 0,
+    length = 0
+  ): Promise<void> {
+    await this.felUsbWrite(usbDev, inEp, outEp, encodeFelCommandPacket(cmd, address, length, 0));
+  }
+
+  private async felReadStatus(usbDev: WebUsbDeviceLike, inEp: number, outEp: number): Promise<void> {
+    await this.felUsbRead(usbDev, inEp, outEp, 8);
+  }
+
   private async readFelConstraints(
     device: DiscoveredDevice,
     usbDev: WebUsbDeviceLike
   ): Promise<HardwareConstraints> {
     const { inEp, outEp } = this.requireBulkEndpoints();
-    await usbDev.transferOut(
-      outEp,
-      encodeFelRequest({ cmd: FEL_CMD.VERIFY_DEVICE, length: 32 }) as BufferSource
-    );
-    const verRes = await usbDev.transferIn(inEp, 64);
-    const verBytes = dataViewToUint8Array(verRes.data);
+    await this.felSendCommand(usbDev, inEp, outEp, FEL_CMD.VERIFY_DEVICE, 0, 0);
+    const verBytes = await this.felUsbRead(usbDev, inEp, outEp, 32);
+    await this.felReadStatus(usbDev, inEp, outEp);
     const verInfo = parseFelVersion(verBytes);
 
-    // Expect trailing 13-byte AWUS status (either in separate packet or appended)
-    if (verBytes.byteLength >= 45) {
-      const status = decodeFelResponse(verBytes.subarray(32));
-      if (!status.ok) {
-        throw new TransportError('PROTOCOL_ERROR', `FEL VERIFY_DEVICE failed with status ${status.status}.`);
-      }
-    } else {
-      const statusRes = await usbDev.transferIn(inEp, 16);
-      const status = decodeFelResponse(dataViewToUint8Array(statusRes.data));
-      if (!status.ok) {
-        throw new TransportError('PROTOCOL_ERROR', `FEL VERIFY_DEVICE failed with status ${status.status}.`);
-      }
-    }
-
     const isF133RiscV = verInfo.socId === 0x00185900 || (verInfo.socId & 0xffff) === 0x1859;
+    this.felScratchpadAddr =
+      verInfo.scratchpad > 0 ? verInfo.scratchpad : isF133RiscV ? 0x00020000 : 0x00002000;
 
     return {
       schemaVersion: SCHEMA_VERSION,
@@ -605,7 +656,7 @@ export class WebUsbTransport implements DeviceTransport {
         {
           name: 'sram',
           kind: 'bootloader',
-          offsetBytes: 0x00002000,
+          offsetBytes: this.felScratchpadAddr,
           maxBytes: 32 * 1024,
           eraseBlockBytes: 4096,
           pageSizeBytes: 512,
@@ -630,7 +681,7 @@ export class WebUsbTransport implements DeviceTransport {
         }
       ],
       notes: [
-        `FEL VERIFY_DEVICE reported SoC ID 0x${verInfo.socId.toString(16)}, FW 0x${verInfo.firmwareVersion.toString(16)}.`,
+        `FEL VERIFY_DEVICE reported SoC ID 0x${verInfo.socId.toString(16)}, FW 0x${verInfo.firmwareVersion.toString(16)}, scratchpad 0x${this.felScratchpadAddr.toString(16)}.`,
         isF133RiscV
           ? 'Detected Allwinner F133 / D1s RISC-V SoC (64 MB integrated DDR2). Use Companion Bridge with `xfel` for full SPI NOR/NAND read and write.'
           : 'Raw NAND/eMMC read/write in FEL mode requires loading a DRAM/flash stub via Companion Bridge (`xfel` or `sunxi-fel`).'
@@ -827,30 +878,22 @@ export class WebUsbTransport implements DeviceTransport {
         'UNSUPPORTED_PROTOCOL',
         `Allwinner FEL direct WebUSB cannot read raw partition "${partitionName}" without a DRAM/NAND stub.`,
         true,
-        'Use the Companion Bridge with `sunxi-fel` to load a flash stub, or read `sram` only.'
+        'Use the Companion Bridge with `xfel` (F133/D1s) or `sunxi-fel` to dump full SPI flash, or read `sram` only.'
       );
     }
     const { inEp, outEp } = this.requireBulkEndpoints();
     const sramLen = 4096;
-    await usbDev.transferOut(
-      outEp,
-      encodeFelRequest({ cmd: FEL_CMD.READ, address: 0x00002000, length: sramLen }) as BufferSource
-    );
+    await this.felSendCommand(usbDev, inEp, outEp, FEL_CMD.READ, this.felScratchpadAddr, sramLen);
     throwIfAborted(signal);
-    const res = await usbDev.transferIn(inEp, sramLen);
-    const payload = dataViewToUint8Array(res.data);
-    const statusRes = await usbDev.transferIn(inEp, 16);
-    const status = decodeFelResponse(dataViewToUint8Array(statusRes.data));
-    if (!status.ok) {
-      throw new TransportError('PROTOCOL_ERROR', `FEL READ failed with status ${status.status}.`);
-    }
+    const payload = await this.felUsbRead(usbDev, inEp, outEp, sramLen);
+    await this.felReadStatus(usbDev, inEp, outEp);
     onProgress?.({
       stage: 'read',
       artifactName: partitionName,
       bytesProcessed: payload.byteLength,
       totalBytes: payload.byteLength,
       percent: 100,
-      message: `FEL read ${payload.byteLength} bytes from SRAM`
+      message: `FEL read ${payload.byteLength} bytes from SRAM (0x${this.felScratchpadAddr.toString(16)})`
     });
     return payload;
   }
@@ -931,27 +974,27 @@ export class WebUsbTransport implements DeviceTransport {
             'UNSUPPORTED_PROTOCOL',
             `Allwinner FEL direct WebUSB cannot flash raw partition "${partitionName}" without a DRAM/NAND stub.`,
             true,
-            'Use Companion Bridge with `sunxi-fel` or switch device to Fastboot.'
+            'Use Companion Bridge with `xfel` (F133/D1s) or `sunxi-fel`, or switch device to Fastboot.'
           );
         }
         const { inEp, outEp } = this.requireBulkEndpoints();
-        await usbDev.transferOut(
+        await this.felSendCommand(
+          usbDev,
+          inEp,
           outEp,
-          encodeFelRequest({ cmd: FEL_CMD.WRITE, address: 0x00002000, length: data.byteLength }) as BufferSource
+          FEL_CMD.WRITE,
+          this.felScratchpadAddr,
+          data.byteLength
         );
-        await usbDev.transferOut(outEp, data as BufferSource);
-        const statusRes = await usbDev.transferIn(inEp, 16);
-        const status = decodeFelResponse(dataViewToUint8Array(statusRes.data));
-        if (!status.ok) {
-          throw new TransportError('PROTOCOL_ERROR', `FEL WRITE failed with status ${status.status}.`);
-        }
+        await this.felUsbWrite(usbDev, inEp, outEp, data);
+        await this.felReadStatus(usbDev, inEp, outEp);
         onProgress?.({
           stage: 'write',
           artifactName: partitionName,
           bytesProcessed: data.byteLength,
           totalBytes: data.byteLength,
           percent: 100,
-          message: `FEL wrote ${data.byteLength} bytes to SRAM`
+          message: `FEL wrote ${data.byteLength} bytes to SRAM (0x${this.felScratchpadAddr.toString(16)})`
         });
         return { bytesWritten: data.byteLength };
       }

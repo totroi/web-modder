@@ -35,7 +35,32 @@ export interface FelDeviceVersionInfo {
   scratchpad: number;
 }
 
+export const AW_USB_READ = 0x0011;
+export const AW_USB_WRITE = 0x0012;
+
 const AWUC_BYTES = [0x41, 0x57, 0x55, 0x43] as const; // 'AWUC'
+
+/**
+ * Encodes the real 32-byte packed `struct usb_request_t` header used by Allwinner BROM FEL (`xboot/xfel`).
+ */
+export function encodeFelUsbRequest(direction: 'read' | 'write', length: number): Uint8Array {
+  const buf = new Uint8Array(32);
+  const view = new DataView(buf.buffer);
+
+  buf[0] = AWUC_BYTES[0];
+  buf[1] = AWUC_BYTES[1];
+  buf[2] = AWUC_BYTES[2];
+  buf[3] = AWUC_BYTES[3];
+
+  const len = length >>> 0;
+  view.setUint32(4, 0, true);
+  view.setUint32(8, len, true);
+  view.setUint32(12, 0x0c000000, true);
+  view.setUint16(16, direction === 'read' ? AW_USB_READ : AW_USB_WRITE, true);
+  view.setUint32(18, len, true);
+
+  return buf;
+}
 
 /**
  * Encodes an Allwinner FEL 32-byte AWUC USB request header.

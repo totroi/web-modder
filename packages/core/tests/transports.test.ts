@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AW_USB_WRITE,
   BridgeTransport,
   FEL_CMD,
   OfflineFirmwareTransport,
@@ -194,12 +195,14 @@ describe('WebUsbTransport', () => {
     expect(res.bytesWritten).toBe(16);
   });
 
-  it('handles Allwinner FEL VERIFY_DEVICE and fails closed on raw NAND without stub', async () => {
+  it('handles Allwinner FEL 3-phase VERIFY_DEVICE, uses F133 scratchpad, and supports unfiltered requestDevice', async () => {
     const verPayload = new Uint8Array(32);
     verPayload.set(new TextEncoder().encode('AWUSBFEX'), 0);
     new DataView(verPayload.buffer).setUint32(8, 0x00185900, true);
+    new DataView(verPayload.buffer).setUint32(20, 0x00020000, true); // scratchpad
     const awusOk = new Uint8Array(13);
     awusOk.set(new TextEncoder().encode('AWUS'), 0);
+    const felStatus = new Uint8Array(8);
 
     const { dev, sentOut } = makeMockUsbDevice({
       vid: 0x1f3a,
@@ -207,12 +210,20 @@ describe('WebUsbTransport', () => {
       ifaceClass: 0xff,
       ifaceSub: 0x00,
       ifaceProto: 0x00,
-      inQueue: [verPayload, awusOk]
+      // 3-phase queue for VERIFY_DEVICE:
+      // 1) felSendCommand -> AWUS
+      // 2) felUsbRead(32) -> verPayload, AWUS
+      // 3) felReadStatus -> felStatus(8), AWUS
+      inQueue: [awusOk, verPayload, awusOk, felStatus, awusOk]
     });
 
+    const requestDeviceMock = vi.fn(async () => dev);
     const transport = new WebUsbTransport({
-      usb: { getDevices: async () => [dev], requestDevice: async () => dev }
+      usb: { getDevices: async () => [dev], requestDevice: requestDeviceMock }
     });
+    await transport.requestDevice([]);
+    expect(requestDeviceMock).toHaveBeenCalledWith({ filters: [] });
+
     const [d] = await transport.listDevices();
     await transport.connect(d!.id);
     const constraints = await transport.readHardwareConstraints();
@@ -220,7 +231,11 @@ describe('WebUsbTransport', () => {
     expect(constraints.identity.architecture).toBe('riscv64');
     expect(constraints.identity.abi).toBe('lp64d');
     expect(constraints.memory.ramBytes).toBe(64 * 1024 * 1024);
-    expect(new DataView(sentOut[0]!.buffer).getUint32(16, true)).toBe(FEL_CMD.VERIFY_DEVICE);
+    expect(constraints.partitions.find((p) => p.name === 'sram')?.offsetBytes).toBe(0x00020000);
+    expect(String.fromCharCode(...sentOut[0]!.subarray(0, 4))).toBe('AWUC');
+    expect(new DataView(sentOut[0]!.buffer).getUint16(16, true)).toBe(AW_USB_WRITE);
+    expect(new DataView(sentOut[0]!.buffer).getUint32(8, true)).toBe(16);
+    expect(new DataView(sentOut[1]!.buffer).getUint32(0, true)).toBe(FEL_CMD.VERIFY_DEVICE);
 
     await expect(transport.readArtifact('nand_raw')).rejects.toMatchObject({
       code: 'UNSUPPORTED_PROTOCOL'

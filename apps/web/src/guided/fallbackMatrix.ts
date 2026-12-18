@@ -302,6 +302,11 @@ export function resolveFallbackGuidance(
             primary: true
           },
           {
+            id: 'scan-all-usb',
+            kind: 'scan-all-usb',
+            label: 'Show ALL USB Devices (Any Brand)'
+          },
+          {
             id: 'use-offline',
             kind: 'switch-to-offline',
             label: 'Load Firmware / Config File'

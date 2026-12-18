@@ -27,6 +27,7 @@ export type FallbackSeverity = 'info' | 'warning' | 'error' | 'action';
 
 export type FallbackActionKind =
   | 'retry-scan'
+  | 'scan-all-usb'
   | 'retry-operation'
   | 'switch-to-bridge'
   | 'switch-to-offline'
