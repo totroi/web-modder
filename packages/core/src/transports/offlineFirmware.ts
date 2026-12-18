@@ -252,6 +252,10 @@ export class OfflineFirmwareTransport implements DeviceTransport {
             locked: false
           },
           usbUpdateFileName: safeFileName,
+          provenance: {
+            source: 'stock-image',
+            description: `Software package "${safeFileName}" loaded from disk. This is not a live dump of your unit.`
+          },
           partitions: [
             {
               name: partName,
@@ -432,6 +436,10 @@ export class OfflineFirmwareTransport implements DeviceTransport {
           locked: false
         },
         usbUpdateFileName: safeFileName,
+        provenance: {
+          source: 'user-export',
+          description: `Configuration file "${safeFileName}" exported from the device's factory menu to a FAT32 USB stick by the owner.`
+        },
         partitions: [
           {
             name: 'device_config',
@@ -624,6 +632,10 @@ export class OfflineFirmwareTransport implements DeviceTransport {
         locked: false
       },
       usbUpdateFileName,
+      provenance: {
+        source: 'stock-image',
+        description: `Firmware image "${fileName}" loaded from disk. Verify it matches your exact board before flashing; this is not a dump of your unit.`
+      },
       partitions: [
         {
           name: partName,

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   buildSafeModPayload,
   buildStarterPromptForAi,
+  buildUsbPendrivePackage,
   exportAiWorkspaceToZip,
   inspectCapturedArtifact,
   repackAiWorkspaceZip,
@@ -81,6 +82,7 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
   const [selectedPartitionName, setSelectedPartitionName] = useState<string>('');
   const [modName, setModName] = useState<string>('My Custom Look');
   const [modNote, setModNote] = useState<string>('Created safely in WebModder');
+  const [userGoal, setUserGoal] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
   const [buildError, setBuildError] = useState<string | null>(null);
   const [uploadChecks, setUploadChecks] = useState<PlainSafetyCheck[] | null>(null);
@@ -171,8 +173,51 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
 
   const starterPrompt = useMemo(() => {
     if (!effectiveConstraints || !capturedBundle) return '';
-    return buildStarterPromptForAi(effectiveConstraints, capturedBundle.profile, aiRecipes);
-  }, [aiRecipes, capturedBundle, effectiveConstraints]);
+    return buildStarterPromptForAi(
+      effectiveConstraints,
+      capturedBundle.profile,
+      aiRecipes,
+      userGoal
+    );
+  }, [aiRecipes, capturedBundle, effectiveConstraints, userGoal]);
+
+  const handleDownloadPendrivePackage = async () => {
+    if (!effectiveConstraints) return;
+    const payload = preparedMod?.payload ?? selectedCapturedBytes;
+    if (!payload) {
+      setRepackError('No file is ready to copy to a USB stick yet. Make a customization or load a mod file first.');
+      return;
+    }
+    setRepackError(null);
+    try {
+      const fileName =
+        preparedMod?.fileName ||
+        effectiveConstraints.usbUpdateFileName ||
+        'Config.ini';
+      const zipBytes = buildUsbPendrivePackage({
+        fileName,
+        payload,
+        constraints: effectiveConstraints,
+        sha256: preparedMod?.sha256 ?? (await sha256Hex(payload)),
+        kind: fileName.toLowerCase().endsWith('.ini') ? 'config' : 'firmware'
+      });
+      const cleanId = effectiveConstraints.deviceId.replace(/[^a-zA-Z0-9_-]/g, '-');
+      triggerDelayedBlobDownload(
+        new Blob([zipBytes as BlobPart], { type: 'application/zip' }),
+        `webmodder-usb-pendrive-${cleanId}.zip`,
+        10_000
+      );
+      onLog(
+        'info',
+        'export',
+        `Built FAT32 pendrive package for "${fileName}" (${formatBytes(zipBytes.byteLength)}). Copy "${fileName}" to the root of the stick.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setRepackError(msg);
+      onLog('error', 'export', `Could not build USB pendrive package: ${msg}`);
+    }
+  };
 
   const handleDownloadAiWorkspace = async () => {
     if (!capturedBundle) return;
@@ -482,6 +527,20 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
             <div className="kv-label">Safety Status</div>
             <div className="kv-value">{specs.safetyStatus}</div>
           </div>
+          {effectiveConstraints.provenance && (
+            <div className="kv-item" data-testid="guided-device-provenance">
+              <div className="kv-label">Data Source</div>
+              <div className="kv-value">
+                {effectiveConstraints.provenance.source === 'user-export'
+                  ? 'Exported from your unit'
+                  : effectiveConstraints.provenance.source === 'stock-image'
+                    ? 'Vendor / stock image'
+                    : effectiveConstraints.provenance.source === 'simulated'
+                      ? 'Simulated practice data'
+                      : 'Live capture'}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -503,6 +562,18 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
             )}
           </div>
 
+          <label className="field">
+            <span className="field-label">What do you want to change? (one sentence)</span>
+            <input
+              type="text"
+              className="guided-input"
+              value={userGoal}
+              onChange={(e) => setUserGoal(e.target.value)}
+              placeholder="For example: make the UI larger and more modern, or rename the CarPlay label"
+              data-testid="guided-ai-goal-input"
+            />
+          </label>
+
           <div className="guided-action-stack">
             <button
               type="button"
@@ -522,6 +593,16 @@ export const GuidedInspectModStep: React.FC<GuidedInspectModStepProps> = ({
               data-testid="guided-copy-ai-prompt-btn"
             >
               {aiPromptCopied ? 'Starter Prompt Copied!' : 'Copy Starter Prompt for Your AI'}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--soft"
+              disabled={!preparedMod?.payload && !selectedCapturedBytes}
+              onClick={() => void handleDownloadPendrivePackage()}
+              data-testid="guided-export-pendrive-btn"
+            >
+              Download FAT32 Pendrive Package (.zip)
             </button>
           </div>
 

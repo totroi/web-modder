@@ -23,6 +23,39 @@ export interface EmbeddedAssetSlot {
   originalSha256: string;
 }
 
+export interface EditableIniHint {
+  path: string;
+  sections: Array<{ name: string; keys: string[] }>;
+}
+
+function collectIniHints(files: Record<string, Uint8Array>): EditableIniHint[] {
+  const hints: EditableIniHint[] = [];
+  for (const [path, bytes] of Object.entries(files)) {
+    if (!/\.(ini|cfg)$/i.test(path)) continue;
+    const text = textDecoder.decode(bytes);
+    const sections: Array<{ name: string; keys: string[] }> = [];
+    let current: { name: string; keys: string[] } | null = null;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith(';') || line.startsWith('#')) continue;
+      const section = /^\[([^\]]+)\]$/.exec(line);
+      if (section) {
+        const name = section[1]?.trim();
+        if (!name) continue;
+        current = { name, keys: [] };
+        sections.push(current);
+        continue;
+      }
+      const eq = line.indexOf('=');
+      if (eq > 0 && current) {
+        current.keys.push(line.slice(0, eq).trim());
+      }
+    }
+    if (sections.length > 0) hints.push({ path, sections });
+  }
+  return hints;
+}
+
 export interface PartitionRepackRecipe {
   partitionName: string;
   fileName: string;
@@ -601,16 +634,39 @@ export function buildAiBriefMarkdown(input: {
   profile: DeviceProfile;
   constraints: HardwareConstraints;
   recipes: PartitionRepackRecipe[];
+  editableIni?: EditableIniHint[];
 }): string {
   const { manifest, profile, constraints, recipes } = input;
   const protectedParts = constraints.partitions.filter((p) => p.immutable || p.protected || !p.writable);
   const editableParts = constraints.partitions.filter((p) => !p.immutable && !p.protected && p.writable);
+  const firmwareNoteNames = constraints.notes
+    .map((n) => /update filename:\s*(.+)$/i.exec(n)?.[1]?.trim())
+    .filter((n): n is string => Boolean(n));
+  const reportedFirmwareNames =
+    firmwareNoteNames.length > 0
+      ? firmwareNoteNames.map((n) => `\`${n}\``).join(', ')
+      : constraints.usbUpdateFileName && !constraints.usbUpdateFileName.toLowerCase().endsWith('.ini')
+        ? `\`${constraints.usbUpdateFileName}\``
+        : 'not reported';
 
   const lines: string[] = [
     `# WebModder AI Workspace Brief — ${constraints.identity.product || constraints.deviceId}`,
     '',
     'You are modifying software or firmware captured from a real, user-owned hardware device.',
     '**Every hardware ceiling below is a strict physical limit.** Exceeding partition sizes, breaking block alignment, or modifying protected startup partitions can break the device.',
+    ...(constraints.provenance
+      ? [
+          '',
+          `> **Data source:** ${constraints.provenance.description}`,
+          ...(constraints.provenance.source === 'user-export'
+            ? ['> This is a real export from the owner’s unit. Treat its values as authoritative.']
+            : constraints.provenance.source === 'stock-image'
+              ? ['> This is a vendor/stock image, not a dump of this specific unit. Verify it matches the board before flashing.']
+              : constraints.provenance.source === 'simulated'
+                ? ['> This is simulated practice data. Never flash it to real hardware.']
+                : [])
+        ]
+      : []),
     '',
     '---',
     '',
@@ -647,6 +703,17 @@ export function buildAiBriefMarkdown(input: {
       return `- **\`${r.partitionName}\`** -> \`${r.editableDir}/\` | Strategy: \`${r.strategy}\`${slotInfo} | Max Size: ${formatByteLabel(r.maxBytes)} | Align: ${r.eraseBlockBytes} B${r.expectedMagicHex ? ` | Required Magic: \`0x${r.expectedMagicHex}\`` : ''}`;
     }),
     '',
+    ...(input.editableIni && input.editableIni.length > 0
+      ? [
+          '',
+          '### Editable Config.ini Keys',
+          'Change values in place; keep every section header and key name intact so the device still recognizes the file.',
+          ...input.editableIni.flatMap((hint) => [
+            `- \`${hint.path}\`:`,
+            ...hint.sections.map((s) => `  - \`[${s.name}]\`: ${s.keys.join(', ')}`)
+          ])
+        ]
+      : []),
     editableParts.length === 0
       ? '> Note: No writable partitions are unlocked in this capture; treat this workspace as read-only inspection.'
       : '',
@@ -654,15 +721,39 @@ export function buildAiBriefMarkdown(input: {
     '## 3. Protected & Immutable Areas (DO NOT TOUCH)',
     '',
     ...(protectedParts.length > 0
-      ? protectedParts.map(
-          (p) =>
-            `- **\`${p.name}\`** (${p.immutable ? 'HARDWARE-IMMUTABLE' : p.protected ? 'PROTECTED BOOTLOADER' : 'READ-ONLY'}) — Leave untouched.`
-        )
+      ? [
+          ...protectedParts.map(
+            (p) =>
+              `- **\`${p.name}\`** (${p.immutable ? 'HARDWARE-IMMUTABLE' : p.protected ? 'PROTECTED BOOTLOADER' : 'READ-ONLY'}) — Leave untouched.`
+          ),
+          '- **Bootloader, OTP/eFuse, MCU firmware, and flash programmer settings** — Never modify; a bad write bricks the unit.',
+          '- **Safety-critical vehicle signals** (`carType`, brake/handbrake detection, reverse trigger, CAN/GPIO pin assignments, steering-wheel key mappings) — Never change unless the owner explicitly asks and has bench-tested the wiring.',
+          '- **Capacitive touch / screen timing / power-rail calibration** — Leave alone unless the exact display and board are verified; wrong values blank the panel.'
+        ]
       : ['- None listed.']),
     '',
     '---',
     '',
-    '## 4. How to Return Your Changes to WebModder',
+    '## 4. What the Owner Wants (fill this in)',
+    '',
+    '> **Owner’s goal:** _Describe in one sentence what you want changed (for example: “make the UI larger and more modern”, “fix Bluetooth reconnects”, or “rename the CarPlay label”)._',
+    '',
+    'Everything else in this workspace is context for that single goal. If the goal is ambiguous, ask the owner one short question before editing.',
+    '',
+    ...(constraints.identity.socFamily === 'Allwinner' ||
+    /melis|f133|d1s/i.test(`${constraints.identity.boardName} ${constraints.identity.product}`)
+      ? [
+          '### Firmware sourcing & verification (Allwinner F133 / Melis)',
+          `- Reported update filenames: ${reportedFirmwareNames}.`,
+          '- If the goal needs firmware (not just config), source the exact stock image for this board: Allwinner F133 / D1s running Melis. Never use an image built for a different screen size, board revision, or MCU.',
+          '- Before using any downloaded image, verify its magic/header, reported screen size, update filename, and 4 KiB erase-block alignment.',
+          '- If no verified matching image can be found, stop and tell the owner instead of guessing or substituting another board’s firmware.'
+        ]
+      : []),
+    '',
+    '---',
+    '',
+    '## 5. How to Return Your Changes to WebModder',
     '',
     '1. Edit files inside `editable/<partitionName>/` (keep `repack-manifest.json`, `capture-manifest.json`, `hardware-constraints.json`, `device-profile.json`, and `artifacts/` intact).',
     '2. If rebuilding a compiled `raw-replace` firmware binary externally, place the rebuilt binary at `artifacts/<originalFileName>` respecting `maxBytes`, `eraseBlockBytes`, and `expectedMagicHex`.',
@@ -676,16 +767,24 @@ export function buildAiBriefMarkdown(input: {
 export function buildStarterPromptForAi(
   constraints: HardwareConstraints,
   profile: DeviceProfile,
-  recipes: PartitionRepackRecipe[]
+  recipes: PartitionRepackRecipe[],
+  userGoal?: string
 ): string {
   const displayStr = constraints.display
     ? `${constraints.display.widthPx}x${constraints.display.heightPx} (${constraints.display.dpi} dpi)`
     : 'unknown screen size (check unpacked assets)';
   const ramStr = constraints.memory.ramBytes > 0 ? formatByteLabel(constraints.memory.ramBytes) : 'limited/unreported RAM';
   const editableList = recipes.map((r) => `${r.partitionName} (${r.strategy} in ${r.editableDir}/, max ${formatByteLabel(r.maxBytes)})`).join('; ');
+  const goal = userGoal?.trim();
 
   return [
     `I captured the software/firmware and hardware constraints from my ${constraints.identity.product || constraints.identity.socFamily} (${profile.chipset.socFamily}, ${constraints.identity.architecture}, ${ramStr}, screen ${displayStr}).`,
+    `Data source: ${constraints.provenance?.description ?? 'workspace loaded from disk'}.`,
+    '',
+    goal
+      ? `My goal: ${goal}`
+      : 'My goal: (tell me in one sentence what you want changed — for example “make the UI larger and more modern” or “rename the CarPlay label”).',
+    '',
     'Please read `AI_BRIEF.md` and `hardware-constraints.json` in this unzipped WebModder workspace first, then:',
     '1. Inspect the unpacked files inside `editable/` to identify bugs, sluggish UI patterns, and layout/UX issues.',
     '2. Fix the bugs and redesign/improve the UI/UX cleanly while strictly obeying every size limit (`maxBytes`, `maxSlotBytes`), memory budget, and screen aspect ratio.',
@@ -693,6 +792,73 @@ export function buildStarterPromptForAi(
     '4. Do NOT touch `repack-manifest.json`, `capture-manifest.json`, `hardware-constraints.json`, or protected/immutable partitions.',
     '5. When done, tell me which files you changed and summarize how to re-zip the workspace so I can drop it back into WebModder to verify and install.'
   ].join('\n');
+}
+
+export interface UsbPendrivePackageInput {
+  fileName: string;
+  payload: Uint8Array;
+  constraints: HardwareConstraints;
+  sha256?: string;
+  kind?: 'config' | 'firmware';
+}
+
+/**
+ * Builds a ready-to-copy FAT32 USB pendrive package: the update/config file at the
+ * archive root (exactly how these car units expect it), a plain-language install
+ * guide, and a hash manifest. The user copies the files inside the archive onto the
+ * stick; the archive itself is not the update payload.
+ */
+export function buildUsbPendrivePackage(input: UsbPendrivePackageInput): Uint8Array {
+  const safeName = sanitizeArchiveFileName(input.fileName);
+  const kind = input.kind ?? (safeName.toLowerCase().endsWith('.ini') ? 'config' : 'firmware');
+  const product = input.constraints.identity.product || input.constraints.deviceId;
+  const goalLine =
+    kind === 'config'
+      ? 'This is a settings file. Import it from the factory menu (code 113266) and save/restart.'
+      : 'This is a firmware/update image. Keep power steady and never unplug the stick mid-update.';
+
+  const guide = [
+    'WebModder — FAT32 USB Pendrive Package',
+    '======================================',
+    `Device:          ${product}`,
+    `Data source:     ${input.constraints.provenance?.description ?? 'workspace loaded from disk'}`,
+    `File to copy:    ${safeName}`,
+    `Payload SHA-256: ${input.sha256 ?? '(see INSTALL_MANIFEST.json)'}`,
+    '',
+    'What to do:',
+    '1. Format an empty USB flash drive as FAT32 (8 GB–32 GB is ideal).',
+    `2. Copy "${safeName}" to the TOP (root) folder of the stick — not inside a folder.`,
+    '3. Keep your original backup .zip safe on your computer.',
+    '4. Turn the car accessory power ON and keep it steady.',
+    kind === 'config'
+      ? '5. Open Settings -> Factory Settings (code 113266) -> Import config file, then save/restart.'
+      : "5. Plug the stick into the car's USB port and follow the on-screen update prompt (or Settings -> System Update).",
+    '6. After it reboots, confirm the change. If anything looks wrong, re-import your backup.',
+    '',
+    goalLine
+  ].join('\n');
+
+  const manifest = {
+    schemaVersion: '1.0.0',
+    packageType: 'webmodder-usb-pendrive',
+    createdAt: new Date().toISOString(),
+    deviceId: input.constraints.deviceId,
+    product,
+    fileName: safeName,
+    kind,
+    sizeBytes: input.payload.byteLength,
+    sha256: input.sha256 ?? null,
+    dataSource: input.constraints.provenance ?? null
+  };
+
+  const files: Zippable = {};
+  files[safeName] = [input.payload, { mtime: FIXED_ZIP_MTIME }];
+  files['HOW_TO_INSTALL_IN_CAR.txt'] = [textEncoder.encode(guide), { mtime: FIXED_ZIP_MTIME }];
+  files['INSTALL_MANIFEST.json'] = [
+    textEncoder.encode(JSON.stringify(manifest, null, 2)),
+    { mtime: FIXED_ZIP_MTIME }
+  ];
+  return zipSync(files, { level: 6 });
 }
 
 export async function exportAiWorkspaceToZip(input: BundleExportInput): Promise<Uint8Array> {
@@ -718,6 +884,7 @@ export async function exportAiWorkspaceToZip(input: BundleExportInput): Promise<
   ];
 
   const recipes: PartitionRepackRecipe[] = [];
+  const editableIniHints: EditableIniHint[] = [];
 
   for (const meta of input.manifest.artifacts) {
     const safeName = sanitizeArchiveFileName(meta.fileName);
@@ -730,6 +897,7 @@ export async function exportAiWorkspaceToZip(input: BundleExportInput): Promise<
     if (partition && partition.writable && !partition.immutable && !partition.protected) {
       const unpacked = await unpackArtifactToEditableFiles(partition, safeName, bytes);
       recipes.push(unpacked.recipe);
+      editableIniHints.push(...collectIniHints(unpacked.editableFiles));
       for (const [relPath, content] of Object.entries(unpacked.editableFiles)) {
         files[relPath] = [content, { mtime: validDate }];
       }
@@ -752,7 +920,8 @@ export async function exportAiWorkspaceToZip(input: BundleExportInput): Promise<
     manifest: input.manifest,
     profile: input.profile,
     constraints: input.constraints,
-    recipes
+    recipes,
+    editableIni: editableIniHints
   });
   const aiBriefBytes = textEncoder.encode(aiBrief);
   files['AI_BRIEF.md'] = [aiBriefBytes, { mtime: validDate }];

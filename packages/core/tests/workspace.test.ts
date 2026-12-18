@@ -4,6 +4,7 @@ import {
   OfflineFirmwareTransport,
   SCHEMA_VERSION,
   buildStarterPromptForAi,
+  buildUsbPendrivePackage,
   captureDeviceBundle,
   createSimpleZipBuffer,
   exportAiWorkspaceToZip,
@@ -292,5 +293,40 @@ describe('AI Workspace Unpack, Export, Diff & Repack Engine', () => {
     expect(repacked.validationReports['device_config']?.canProceed).toBe(true);
     expect(repacked.preparedMods).toHaveLength(1);
     expect(repacked.preparedMods[0]?.payload).toEqual(modifiedExpectedBytes);
+
+    const exportedBrief = new TextDecoder().decode(
+      unzipSync(aiZip)['AI_BRIEF.md']
+    );
+    expect(exportedBrief).toContain('Data source:');
+    expect(exportedBrief).toContain('Editable Config.ini Keys');
+    expect(exportedBrief).toContain('carplayCarName');
+    expect(exportedBrief).toContain('XFHF133.img');
+
+    const prompt = buildStarterPromptForAi(
+      bundle.constraints,
+      bundle.profile,
+      [],
+      'rename the CarPlay label'
+    );
+    expect(prompt).toContain('rename the CarPlay label');
+
+    const pendrive = buildUsbPendrivePackage({
+      fileName: 'Config.ini',
+      payload: modifiedExpectedBytes,
+      constraints: bundle.constraints,
+      sha256: await sha256Hex(modifiedExpectedBytes),
+      kind: 'config'
+    });
+    const stickEntries = unzipSync(pendrive);
+    expect(new TextDecoder().decode(stickEntries['Config.ini'])).toBe(modifiedIni);
+    expect(new TextDecoder().decode(stickEntries['HOW_TO_INSTALL_IN_CAR.txt'])).toContain(
+      '113266'
+    );
+    const installManifest = JSON.parse(
+      new TextDecoder().decode(stickEntries['INSTALL_MANIFEST.json'])
+    ) as { fileName: string; kind: string; dataSource: { source: string } };
+    expect(installManifest.fileName).toBe('Config.ini');
+    expect(installManifest.kind).toBe('config');
+    expect(installManifest.dataSource.source).toBe('user-export');
   });
 });

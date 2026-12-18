@@ -78,6 +78,14 @@ export interface HardwareConstraints {
   };
   osVersion?: string;
   usbUpdateFileName?: string;
+  /**
+   * Where this data came from. WebModder uses this to avoid presenting example,
+   * simulated, or vendor images as if they were a live capture of the user's unit.
+   */
+  provenance?: {
+    source: 'user-export' | 'stock-image' | 'live-capture' | 'simulated';
+    description: string;
+  };
   softwareInventory?: Array<{
     packageName: string;
     apkPath: string;
